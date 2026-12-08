@@ -11,15 +11,14 @@ namespace MovementPrototype {
     public sealed class CatchConfig {
         public string Catcher="",Ball="Ultra Ball",ExpectedLead="",ProtectedTargets="";
         public int PartySlot=1,MaximumBalls=10;
-        public bool Resume=true,VerifiedRecipe;
+        public bool Resume=true;
         public List<CatchMove> Moves=new List<CatchMove> {new CatchMove()};
         public static readonly string[] AllowedMoves={"False Swipe","Soak","Spore","Hypnosis","Sleep Powder","Stun Spore","Thunder Wave","Mean Look","Foresight","Odor Sleuth"};
         public static readonly string[] Balls={"Poke Ball","Great Ball","Ultra Ball","Dusk Ball","Net Ball","Nest Ball","Repeat Ball","Timer Ball","Quick Ball","Premier Ball","Luxury Ball","Dive Ball","Heal Ball","Master Ball"};
-        public void Validate(bool requireVerified=true) {
+        public void Validate() {
             if(String.IsNullOrWhiteSpace(Catcher) || Catcher.Trim().Length>32)throw new ArgumentException("Enter the catcher's displayed name.");
             if(PartySlot<1 || PartySlot>6 || MaximumBalls<1 || MaximumBalls>100)throw new ArgumentException("Choose party slot 1–6 and a ball limit of 1–100.");
             if(Array.IndexOf(Balls,Ball)<0)throw new ArgumentException("Choose a supported ball type.");
-            if(requireVerified && !VerifiedRecipe)throw new ArgumentException("Test and confirm the catching recipe for your protected species, including Ghost immunity and escape moves.");
             if(Moves==null || Moves.Count<1 || Moves.Count>8)throw new ArgumentException("Configure 1–8 catching steps.");
             bool swipe=false;int uses=0;
             foreach(var move in Moves) {
@@ -29,7 +28,7 @@ namespace MovementPrototype {
             if(!swipe || uses>20)throw new ArgumentException("Include False Swipe; use at most 20 move turns per target.");
         }
         public CatchConfig Copy() {
-            var copy=new CatchConfig {Catcher=Catcher,Ball=Ball,ExpectedLead=ExpectedLead,ProtectedTargets=ProtectedTargets,PartySlot=PartySlot,MaximumBalls=MaximumBalls,Resume=Resume,VerifiedRecipe=VerifiedRecipe,Moves=new List<CatchMove>()};
+            var copy=new CatchConfig {Catcher=Catcher,Ball=Ball,ExpectedLead=ExpectedLead,ProtectedTargets=ProtectedTargets,PartySlot=PartySlot,MaximumBalls=MaximumBalls,Resume=Resume,Moves=new List<CatchMove>()};
             foreach(var move in Moves)copy.Moves.Add(new CatchMove {Name=move.Name,Slot=move.Slot,Uses=move.Uses});return copy;
         }
     }
@@ -44,7 +43,7 @@ namespace MovementPrototype {
         public long Id;
         public double CapturedAt;
         public CatchView View;
-        public bool Wild,Ready,Success,Failure,WorldStable,RareEncounter;
+        public bool Wild,Ready,Success,Failure,WorldStable,RareEncounter,PartyRosterConfirmed,ConfiguredPartySlotMatches;
         public RareEncounterPrompt RarePrompt;
         public string Opponent,ActivePokemon,LeadPokemon,Message="",MessageKey="",FailureReason;
         public Dictionary<CatchActionKind,CatchControl> Controls=new Dictionary<CatchActionKind,CatchControl>();
@@ -166,6 +165,9 @@ namespace MovementPrototype {
                 if(SameName(frame.ActivePokemon,config.Catcher)) {Phase=CatchPhase.PrepareMove;Status="Catcher confirmed — preparing target";}
                 else if(frame.View==CatchView.Commands && frame.Ready)return Request(CatchActionKind.OpenParty,frame.Control(CatchActionKind.OpenParty),frame,now);
                 else if(frame.View==CatchView.Party) {
+                    if(frame.PartyRosterConfirmed && !frame.ConfiguredPartySlotMatches) {
+                        Cancel("Stopped — configured catcher was not found in party slot "+config.PartySlot+"; check Catch settings");return null;
+                    }
                     var catcher=frame.Control(CatchActionKind.ChooseCatcher);
                     if(catcher!=null && SameName(catcher.Name,config.Catcher) && catcher.Slot==config.PartySlot)return Request(CatchActionKind.ChooseCatcher,catcher,frame,now);
                     return null;

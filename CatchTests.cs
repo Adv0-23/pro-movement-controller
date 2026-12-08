@@ -6,7 +6,7 @@ using System.IO;
 namespace MovementPrototype {
     public static class CatchTests {
         static void Check(bool value,string message) {if(!value)throw new Exception("Auto-catch: "+message);}
-        static CatchConfig Config() {return new CatchConfig {Catcher="Smeargle",PartySlot=2,VerifiedRecipe=true,Ball="Poke Ball",MaximumBalls=2,ProtectedTargets="mimikyu"};}
+        static CatchConfig Config() {return new CatchConfig {Catcher="Smeargle",PartySlot=2,Ball="Poke Ball",MaximumBalls=2,ProtectedTargets="mimikyu"};}
         sealed class Scenario {
             public CatchFlow Flow=new CatchFlow();public double Now;long id;
             public Scenario(CatchConfig config=null) {Flow.Start(config ?? Config(),"mimikyu",2,0);}
@@ -100,11 +100,32 @@ namespace MovementPrototype {
             }
             result.Add("PASS: catcher OCR tolerates one unique missing letter while pixel seals cover caption/control evidence and exclude unrelated scenery");
             try {new CatchConfig().Validate();}catch(ArgumentException) {rejected=true;}Check(rejected,"unfinished recipe must reject start");
-            var config=Config();config.VerifiedRecipe=false;config.Validate(false);rejected=false;try {config.Validate();}catch(ArgumentException) {rejected=true;}Check(rejected,"draft settings can be saved but cannot run");
-            config=Config();config.Moves[0].Name="Tackle";rejected=false;try {config.Validate();}catch(ArgumentException) {rejected=true;}Check(rejected,"ordinary damaging moves must be rejected");
+            var config=Config();config.Moves[0].Name="Tackle";rejected=false;try {config.Validate();}catch(ArgumentException) {rejected=true;}Check(rejected,"ordinary damaging moves must be rejected");
             config=Config();config.MaximumBalls=101;rejected=false;try {config.Validate();}catch(ArgumentException) {rejected=true;}Check(rejected,"ball budget bounds");
+            string legacyPath=Path.Combine(Path.GetTempPath(),"movement-catch-settings-"+Guid.NewGuid().ToString("N")+".json");
+            try {
+                File.WriteAllText(legacyPath,"{\"Catcher\":\"Smeargle\",\"PartySlot\":2,\"Ball\":\"Poke Ball\",\"MaximumBalls\":2,\"ProtectedTargets\":\"mimikyu\",\"VerifiedRecipe\":true,\"Moves\":[{\"Name\":\"False Swipe\",\"Slot\":1,\"Uses\":1}]}");
+                var legacySettings=CatchSettingsFile.Load(legacyPath);
+                Check(legacySettings.Catcher=="Smeargle" && legacySettings.PartySlot==2,"old settings remain loadable after removing the confirmation checkbox");
+            } finally {if(File.Exists(legacyPath))File.Delete(legacyPath);}
             var flow=new CatchFlow();rejected=false;try {flow.Start(Config(),"mimikyu",1,0);}catch(InvalidOperationException) {rejected=true;}Check(rejected,"two exact target confirmations required");
-            result.Add("PASS: catching configuration validates draft/start separately, rejects damaging recipes and unbounded stock use, and requires two exact target readings");
+            result.Add("PASS: catching settings reject damaging recipes and unbounded stock use, and require two exact target readings");
+            using(var image=new Bitmap(640,480))using(var g=Graphics.FromImage(image)) {
+                g.Clear(Color.Black);g.FillRectangle(Brushes.Gray,580,319,32,26);g.FillRectangle(Brushes.Gray,504,319,32,26);
+                var row=new CatchTextRow {Text="4F ight Items Po kemon Rin"};
+                row.Words.Add(new ButtonWord("4F",500,240,20,20));row.Words.Add(new ButtonWord("ight",520,240,32,20));
+                row.Words.Add(new ButtonWord("Po",580,240,18,20));row.Words.Add(new ButtonWord("kemon",598,240,35,20));
+                row.Words.Add(new ButtonWord("Items",500,340,40,20));row.Words.Add(new ButtonWord("Rin",580,340,32,20));
+                var menu=new CatchTextRegion {Text=row.Text,Rows=new List<CatchTextRow> {row}};
+                var frame=CatchVision.Parse(Text("Advay VS. Wild Pancham"),menu,Text("Smeargle"),Text(""),Text(""),new ChromeReading {Kind=ChromeKind.Battle},image,Config(),"pancham","False Swipe",1,1,0);
+                Check(frame.View==CatchView.Commands && frame.Ready && frame.Control(CatchActionKind.OpenParty)!=null && frame.Control(CatchActionKind.OpenFight)!=null && frame.Control(CatchActionKind.OpenBag)!=null,
+                    "observed compact battle OCR aliases still require the complete aligned four-command grid and ready pixels");
+            }
+            result.Add("PASS: compact battle OCR aliases still require all four aligned controls plus ready pixels; legacy settings load without the removed checkbox");
+            var mismatchScenario=new Scenario();var mismatch=mismatchScenario.Frame(CatchView.Party);mismatch.ActivePokemon="Haunter";mismatch.PartyRosterConfirmed=true;mismatch.ConfiguredPartySlotMatches=false;
+            mismatchScenario.Observe(mismatch);Check(mismatchScenario.Flow.Phase==CatchPhase.Stopped && mismatchScenario.Flow.Status.Contains("party slot 2"),
+                "a confirmed party slot that does not contain the configured catcher stops with a settings error");
+            result.Add("PASS: confirmed party-slot mismatch stops with a specific catcher-settings message");
             var s=new Scenario();s.Prepare();s.Throw();var success=s.Frame(CatchView.Success);success.Success=true;s.Observe(success);
             Check(s.Flow.Phase==CatchPhase.ConfirmWorld,"capture text required before resuming");var world=s.Frame(CatchView.World);world.Wild=false;s.Observe(world);Check(s.Flow.Active,"one unstable world cannot resume");world=s.Frame(CatchView.World);world.Wild=false;world.WorldStable=true;s.Observe(world);
             Check(s.Flow.Phase==CatchPhase.Complete && s.Flow.Resume && s.Flow.BallsUsed==1,"complete bounded swipe/ball/capture/world lifecycle");

@@ -676,7 +676,7 @@ namespace MovementPrototype {
             controller.Stop("Ready — external input armed; press F8 in PRO");
             encounterStatus.Text=autoCatch.Checked
                 ? "Full setup ready — protected targets will be caught; press F8 to start."
-                : "Movement and flee are ready. Configure a tested catch recipe for these targets, then press F8 to start.";
+                : "Movement and flee are ready. Configure catch settings for these targets, then press F8 to start.";
             RefreshState();
             Activity("Automatic mode prepared; protected targets: "+protectedTarget+"; auto-catch="+autoCatch.Checked+". Waiting for F8.");
         }

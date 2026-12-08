@@ -46,14 +46,14 @@ namespace MovementPrototype {
                             bool ready=CatchConfigurationMatchesTargets();
                             if(preparing && ready) {
                                 autoCatch.Checked=true;
-                                encounterStatus.Text="Full setup ready — tested catch recipe saved. Press F8 to start.";
+                                encounterStatus.Text="Full setup ready — catch settings saved. Press F8 to start.";
                             } else if(preparing) {
                                 autoCatch.Checked=false;
-                                encounterStatus.Text="Recipe saved but not armed — finish its tested-sequence check before auto-catch.";
+                                encounterStatus.Text="Catch settings saved but not armed — check the target list and catcher setup.";
                             } else {
                                 encounterStatus.Text=ready
                                     ? "Catching settings saved for "+key+". Auto-catch is ready when enabled."
-                                    : "Catching settings saved for "+key+". Complete the tested-sequence check before auto-catch.";
+                                    : "Catching settings saved for "+key+". Check the target list and catcher setup before auto-catch.";
                             }
                         }
                     }
@@ -98,7 +98,7 @@ namespace MovementPrototype {
                 app.alerts.Checked=false;
                 app.autoCatch.Checked=false;
                 app.desiredNames=EncounterRecognition.Targets("Mimikyu");
-                app.catchConfig=new CatchConfig {Catcher="Smeargle",VerifiedRecipe=true,ProtectedTargets="mimikyu"};
+                app.catchConfig=new CatchConfig {Catcher="Smeargle",ProtectedTargets="mimikyu"};
                 app.controller.Start(new Settings {UntilStopped=true},0);
                 var seedot=new EncounterReading {Battle=true,Name="seedot"};
                 app.ApplyReading(seedot);app.ApplyReading(seedot);
@@ -114,14 +114,14 @@ namespace MovementPrototype {
                     throw new Exception("A rare non-target must enter the saved catch flow without escaping");
                 app.StopAll("Test reset");
                 app.catchFlow.Reset();app.rareCatchPending=false;
-                app.catchConfig.VerifiedRecipe=false;
+                app.catchConfig.Catcher="";
                 app.controller.Start(new Settings {UntilStopped=true},app.clock.Elapsed.TotalSeconds);
                 app.ProtectRareEncounter();
                 app.ApplyReading(seedot,capturedAt:app.clock.Elapsed.TotalSeconds,headingArea:area,headerSignature:"fixture caption");
                 if(app.controller.Running || app.catchFlow.Active || app.escapeHeld)
-                    throw new Exception("An unverified recipe must leave a rare encounter for manual handling");
+                    throw new Exception("Invalid catch settings must leave a rare encounter for manual handling");
             }
-            return "PASS: rare notice blocks escape, catches non-targets after one exact opponent read with a saved recipe; unverified recipes stop";
+            return "PASS: rare notice blocks escape, catches non-targets after one exact opponent read with a saved recipe; invalid settings stop";
         }
         void NotifyCatch(string title,string message) {
             if(!alerts.Checked)return;

@@ -17,13 +17,13 @@ namespace MovementPrototype {
     public static class CatchVision {
         public static void AddNavigation(CatchFrame frame,CatchTextRegion menu,Bitmap image,Rectangle menuArea) {
             if(!frame.Wild || frame.Success || frame.Failure)return;
-            var fight=Unique(menu,"Fight");var items=Unique(menu,"Items");
+            var fight=Unique(menu,"Fight");var pokemon=Unique(menu,"Pokemon") ?? Unique(menu,"Pokémon") ?? Unique(menu,"P kemon") ?? Unique(menu,"okemon");var items=Unique(menu,"Items");
             var run=Unique(menu,"Run");
             if(image.Width<=800) {
                 items=items ?? Unique(menu,"Ite s") ?? Unique(menu,"tems") ?? Unique(menu,"Ite");
                 run=run ?? Unique(menu,"R bn");
             }
-            if(fight==null || items==null)return;
+            if(fight==null || pokemon==null || items==null)return;
             var f=Center(fight.Bounds);var i=Center(items.Bounds);
             Point r;
             if(run!=null)r=Center(run.Bounds);
@@ -42,6 +42,7 @@ namespace MovementPrototype {
             }
             if(frame.Ready) {
                 Put(frame,CatchActionKind.OpenFight,Control(fight,"Fight"));
+                Put(frame,CatchActionKind.OpenParty,Control(pokemon,"Pokemon"));
                 Put(frame,CatchActionKind.OpenBag,Control(items,"Items"));
             }
         }
@@ -56,17 +57,25 @@ namespace MovementPrototype {
         static CatchTextRow Unique(CatchTextRegion region,string label) {
             var found=new List<CatchTextRow>();
             foreach(var row in region.Rows) {
-                if(!Has(row.Text,label) && !Fold(row.Text).Contains(Fold(label)))continue;
-                if(row.Words.Count==0) {if(Fold(row.Text)==Fold(label))found.Add(row);continue;}
+                if(row.Words.Count==0) {if(LabelMatch(row.Text,label))found.Add(row);continue;}
                 for(int first=0;first<row.Words.Count;first++) {
                     string phrase="";RectangleF bounds=RectangleF.Empty;
                     for(int last=first;last<Math.Min(first+4,row.Words.Count);last++) {
                         phrase+=(last==first ? "" : " ")+row.Words[last].Text;bounds=last==first ? row.Words[last].Bounds : RectangleF.Union(bounds,row.Words[last].Bounds);
-                        if(Fold(phrase)==Fold(label)) {found.Add(new CatchTextRow {Text=label,Bounds=bounds});break;}
+                        if(LabelMatch(phrase,label)) {found.Add(new CatchTextRow {Text=label,Bounds=bounds});break;}
                     }
                 }
             }
             return found.Count==1 ? found[0] : null;
+        }
+        static bool LabelMatch(string text,string label) {
+            string value=Fold(text),expected=Fold(label);
+            if(value==expected)return true;
+            // Windows OCR on the compact pixel menu sometimes prefixes Fight
+            // with a stray 4 and reads Run's U as i. Accept only these observed
+            // aliases; the complete four-button grid and ready-state pixels are
+            // still required before a command can be sent.
+            return expected=="fight" && value=="4fight" || expected=="run" && value=="rin";
         }
         static Point Center(RectangleF r) {return new Point((int)(r.Left+r.Width/2),(int)(r.Top+r.Height/2));}
         static int Quantity(string text,bool pp=false,bool bare=false) {
@@ -283,9 +292,12 @@ namespace MovementPrototype {
             if(!chrome.BattleBox.HasValue)return true;
             var rows=HudParty(hud,config);if(rows.Count<1 || rows.Count>6 || !FirstHudRow(rows[0],image.Size))return true;
             int icons=0;bool empty=false;for(int slot=1;slot<=6;slot++) {if(IconVisible(image,chrome.BattleBox.Value,slot)) {if(empty)return true;icons++;}else empty=true;}
-            if(icons!=rows.Count || config.PartySlot<1 || config.PartySlot>rows.Count)return true;
+            if(icons!=rows.Count || config.PartySlot<1)return true;
             for(int i=1;i<rows.Count;i++)if(rows[i].Bounds.Top-rows[i-1].Bounds.Top<image.Height*.025 || rows[i].Bounds.Top-rows[i-1].Bounds.Top>image.Height*.12)return true;
-            if(Has(rows[config.PartySlot-1].Text,config.Catcher))Put(frame,CatchActionKind.ChooseCatcher,new CatchControl {Name=config.Catcher,Slot=config.PartySlot,Point=PartyIcon(chrome.BattleBox.Value,config.PartySlot)});
+            frame.PartyRosterConfirmed=true;
+            if(config.PartySlot>rows.Count)return true;
+            frame.ConfiguredPartySlotMatches=Has(rows[config.PartySlot-1].Text,config.Catcher);
+            if(frame.ConfiguredPartySlotMatches)Put(frame,CatchActionKind.ChooseCatcher,new CatchControl {Name=config.Catcher,Slot=config.PartySlot,Point=PartyIcon(chrome.BattleBox.Value,config.PartySlot)});
             return true;
         }
         public static bool CaptureMessage(string message,string expected) {
@@ -336,9 +348,11 @@ namespace MovementPrototype {
             var partyRows=menu.Rows.Where(r=>SpeciesIn(r.Text)!=null || Has(r.Text,config.Catcher)).OrderBy(r=>r.Bounds.Top).ThenBy(r=>r.Bounds.Left).ToList();
             if(partyRows.Count>=2 && partyRows.Count<=6 && (Has(menu.Text,"Back") || Has(menu.Text,"Switch") || Has(menu.Text,"Choose"))) {
                 frame.View=CatchView.Party;
+                frame.PartyRosterConfirmed=true;
                 if(config.PartySlot<=partyRows.Count) {
                     var row=partyRows[config.PartySlot-1];
-                    if(Has(row.Text,config.Catcher))Put(frame,CatchActionKind.ChooseCatcher,Control(row,config.Catcher,config.PartySlot));
+                    frame.ConfiguredPartySlotMatches=Has(row.Text,config.Catcher);
+                    if(frame.ConfiguredPartySlotMatches)Put(frame,CatchActionKind.ChooseCatcher,Control(row,config.Catcher,config.PartySlot));
                 }
                 return frame;
             }

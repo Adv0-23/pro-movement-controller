@@ -1,5 +1,12 @@
 # Changes
 
+## CRT v1 reliability follow-up — 2026-12-08
+
+- Fixes the compact battle-menu OCR seen during Pancham: the exact `4Fight` and `Rin` OCR variants are accepted only as part of the complete aligned Fight/Pokémon/Items/Run grid, with ready-state pixels still required before input.
+- Confirms the catcher against the configured party slot and stops with a clear settings error when the visible roster does not match.
+- Removes the tested-sequence checkbox. Catch settings still validate names, move slots, False Swipe, ball type and action limits; unreadable screens remain paused for manual handling.
+- Local parser and mismatch checks pass. The live Pancham flow is not yet re-run; OCR can still fail on other unseen layouts, and live capture is not guaranteed.
+
 ## CRT v1 — 2026-12-08
 
 - Adds **Prepare full setup** for one visible PRO window, with multiple protected targets, movement/flee configuration, and optional Repel renewal. It arms auto-catch only when a verified recipe matches the target list; otherwise it opens the recipe form. F8 remains the explicit start control.
