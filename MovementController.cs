@@ -43,7 +43,7 @@ namespace MovementPrototype {
         readonly Random random;
         Settings config;
         Keys? held;
-        double began, next;
+        double began, next, previous;
         bool second;
         bool? turnStartSide;
         readonly FocusRecovery recovery = new FocusRecovery();
@@ -58,22 +58,33 @@ namespace MovementPrototype {
             random=timingRandom ?? new Random(Guid.NewGuid().GetHashCode());
             Status="Ready — practice mode";
         }
+        static bool Finite(double value) {return !Double.IsNaN(value) && !Double.IsInfinity(value);}
+        bool AcceptTime(double now) {
+            if(!Finite(now) || now<previous) {
+                Stop("Stopped — controller timing was interrupted");
+                return false;
+            }
+            previous=now;
+            return true;
+        }
         double SampleInterval(double min,double? max) {
             return max.HasValue && max.Value>min ? min+(max.Value-min)*random.NextDouble() : min;
         }
         public void Start(Settings s, double now, bool initiallyPaused=false) {
             if (Latched) throw new InvalidOperationException("Reset the emergency stop first.");
             if (Running) return;
+            if (!Finite(now)) throw new ArgumentOutOfRangeException("now","Controller time must be finite.");
             s.Validate();
             if (!output.Ready()) throw new InvalidOperationException("The selected target is unavailable. Keep it restored; foreground mode also requires focus and released modifier keys.");
             config = new Settings { First=s.First, Second=s.Second, Hold=s.Hold, Gap=s.Gap, MaxHold=s.MaxHold, MaxGap=s.MaxGap, Limit=s.Limit, UntilStopped=s.UntilStopped, AutoFocus=s.AutoFocus };
             recovery.Cancel();
-            began = now; next = now; second = false;turnStartSide=null; Paused=initiallyPaused; Running = true;
+            began = now; previous=now; next = now; second = false;turnStartSide=null; Paused=initiallyPaused; Running = true;
             Status = initiallyPaused ? "Starting — visual scene check" : "Running";
             Tick(now);
         }
         public void Tick(double now) {
             if (!Running) return;
+            if(!AcceptTime(now))return;
             try {
                 if (!config.UntilStopped && now - began >= config.Limit) { Stop("Stopped — run limit reached"); return; }
                 var focus = output as IFocusOutput;
@@ -117,15 +128,21 @@ namespace MovementPrototype {
         public void BeginTurn() {turnStartSide=null;}
         public void YieldTurn(double now) {
             if(!Running)return;
+            if(!AcceptTime(now))return;
             Release();if(turnStartSide.HasValue)second=!turnStartSide.Value;
             turnStartSide=null;Paused=true;Status="Paused — waiting for shared focus";
         }
         public void Pause(bool paused, double now) {
             if(!Running) return;
+            if(!AcceptTime(now))return;
             if(paused) { Release(); Paused=true; Status="Paused — scene transition"; }
             else if(Paused) { Paused=false; next=now; Status="Running"; }
         }
-        public void Stop(string reason) { recovery.Cancel(); Running = false; Paused=false; Status = reason; Release(); }
+        public void Stop(string reason) {
+            recovery.Cancel();Running=false;Paused=false;Status=reason;
+            try {Release();}
+            catch {Latched=true;Status="Input release failed — emergency stop";throw;}
+        }
         public void Emergency() { Latched = true; Stop("EMERGENCY STOP — reset required"); }
         public void Reset() { Release(); Latched = false; Status = "Ready — stopped"; }
     }
@@ -1383,6 +1400,27 @@ namespace MovementPrototype {
                 foreach(double bad in new double[] {Double.NaN, Double.PositiveInfinity, 0, 6}) { rejected=false; try { new Settings {Hold=bad}.Validate(); } catch(ArgumentException) {rejected=true;} Check(rejected,"invalid duration"); }
                 rejected=false; try { new Settings {First=Keys.F10}.Validate(); } catch(ArgumentException) {rejected=true;} Check(rejected,"reserved key"); results.Add("PASS: invalid duration and non-movement key rejection");
                 f=new Fake(); c=new Controller(f); c.Start(s,0); c.Tick(20); Check(f.Events.Count==2 && !c.Running,"delayed tick"); results.Add("PASS: delayed tick stops without replaying inputs");
+                foreach(double bad in new double[] {Double.NaN,Double.PositiveInfinity,Double.NegativeInfinity}) {
+                    f=new Fake();c=new Controller(f);rejected=false;
+                    try {c.Start(new Settings {UntilStopped=true},bad);} catch(ArgumentOutOfRangeException) {rejected=true;}
+                    Check(rejected && !c.Running && f.Events.Count==0,"invalid start time");
+                    c.Start(new Settings {UntilStopped=true},1);c.Tick(bad);
+                    Check(!c.Running && c.Held==null && String.Join(",",f.Events)=="down:Left,up:Left","invalid tick releases held input");
+                }
+                f=new Fake();c=new Controller(f);c.Start(new Settings {UntilStopped=true},1);c.Tick(.9);
+                Check(!c.Running && c.Held==null && String.Join(",",f.Events)=="down:Left,up:Left","backward clock releases held input");
+                f=new Fake();c=new Controller(f);c.Start(new Settings {UntilStopped=true},1,true);c.Pause(false,Double.NaN);
+                Check(!c.Running && !c.Held.HasValue,"invalid pause time stops controller");
+                f=new Fake();c=new Controller(f);c.Start(new Settings {UntilStopped=true},1);c.YieldTurn(.9);
+                Check(!c.Running && c.Held==null && String.Join(",",f.Events)=="down:Left,up:Left","backward yield time releases held input");
+                results.Add("PASS: non-finite starts are rejected; invalid or backward Tick/Pause/YieldTurn timestamps stop safely");
+                f=new Fake();c=new Controller(f);c.Start(new Settings {UntilStopped=true},0);f.FailUp=true;rejected=false;
+                try {c.Stop("test");} catch(Exception) {rejected=true;}
+                Check(rejected && c.Latched && !c.Running && c.Held==Keys.Left,"failed ordinary-stop release must latch");
+                rejected=false;try {c.Start(new Settings {UntilStopped=true},1);} catch(InvalidOperationException) {rejected=true;}
+                Check(rejected,"failed release must block restart");
+                f.FailUp=false;c.Reset();Check(c.Held==null && !c.Latched,"reset retries the pending release");
+                results.Add("PASS: failed stop release latches input off until reset retries key-up");
                 f=new Fake(); c=new Controller(f); c.Start(new Settings {UntilStopped=true},0); c.Tick(86400); Check(c.Running,"unlimited beyond one day"); c.Tick(86401); c.Stop("manual"); Check(!c.Running && c.Held==null,"unlimited manual stop"); results.Add("PASS: unlimited mode survives elapsed day and stops manually");
                 f=new Fake(); c=new Controller(f); c.Start(new Settings {UntilStopped=true},0,true); Check(f.Events.Count==0 && c.Paused,"start paused sends no movement"); c.Pause(false,1); c.Tick(1); Check(c.Held.HasValue,"resume"); c.Pause(true,1.1); Check(c.Held==null,"pause releases"); c.Emergency(); Check(!c.Running && c.Latched,"paused emergency"); results.Add("PASS: encounter checking starts without a key and pause releases movement");
                 f=new Fake(); c=new Controller(f); c.Start(new Settings {UntilStopped=true},0); f.Focus=false; c.Tick(500); Check(!c.Running && c.Held==null,"unlimited focus loss"); results.Add("PASS: focus-loss safety remains active in unlimited mode");
