@@ -1,8 +1,17 @@
 # Changes
 
+## CRT v1 — 2026-12-08
+
+- Adds **Prepare full setup** for one visible PRO window, with multiple protected targets, movement/flee configuration, and optional Repel renewal. It arms auto-catch only when a verified recipe matches the target list; otherwise it opens the recipe form. F8 remains the explicit start control.
+- Rare-form and shiny notices now block fleeing, verify the popup's **OK** button, then continue into the saved catch workflow for a confirmed opponent. Ambiguous popups stop for manual handling.
+- Changing protected targets clears the catch recipe's tested status. The app window and Windows executable are named **CRT v1**.
+- Windows and Linux builds compile. The popup workflow and water-map layout still need supervised live-client verification.
+
 ## v2.1.6
 
-A fresh chat announcement matching the player and current wild opponent can trigger rare-form catching. The previous activity log is retained at rollover.
+Rare-form and shiny popups disable Run. The controller verifies and clicks OK, waits for the popup to close, confirms the opponent, then starts the saved catch recipe. Unclear text, button location, or recipe stops the controller for manual handling. Offline checks cover popup text and button location; this flow still needs a supervised live test.
+
+A fresh chat announcement matching the player and current wild opponent can trigger rare-encounter catching. The previous activity log is retained at rollover.
 
 Hold and Gap each accept minimum and maximum seconds. Each new interval is picked within its range, while equal endpoints keep fixed timing.
 

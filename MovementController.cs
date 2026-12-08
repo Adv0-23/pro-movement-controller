@@ -306,14 +306,17 @@ namespace MovementPrototype {
         readonly RepelPromptVisual repelVisual=new RepelPromptVisual();
         readonly RepelRenewalPolicy repelPolicy=new RepelRenewalPolicy();
         int repelReads,repelClicks;
-        readonly CheckBox encounters = new CheckBox { Text="Keep targets; run from other wild Pokémon (local OCR)", AutoSize=true };
+        readonly CheckBox encounters = new CheckBox { Text="Protect listed targets; run from other wild Pokémon (local OCR)", AutoSize=true };
         readonly CheckBox clickFallback = new CheckBox {Text="Use the recognised Run button immediately (Right Shift otherwise)",Checked=true,AutoSize=true};
         readonly TextBox targetNames = new TextBox { Width=360 };
+        readonly Button prepareSetup = new Button {Text="Prepare full setup",AutoSize=true};
         readonly CheckBox alerts = new CheckBox { Text="Target alert: notification, sound, and taskbar highlight", Checked=true, AutoSize=true };
         readonly Label encounterStatus = new Label { Text="Encounter handling off — PRO must stay visible and focused.", AutoSize=true, MaximumSize=new Size(570,0) };
-        readonly NotifyIcon tray = new NotifyIcon { Icon=SystemIcons.Application,Text="Movement Controller" };
+        readonly NotifyIcon tray = new NotifyIcon { Icon=SystemIcons.Application,Text="CRT v1" };
         HashSet<string> desiredNames;
-        bool scanning,rareCatchPending;
+        bool scanning,rareCatchPending,prepareCatchRequired;
+        int rarePopupClickAttempts;
+        double rarePopupDetectedAt,rarePopupNextClick,rarePopupLastClick;
         readonly RunAwayKey runKey = new RunAwayKey(Native.Send);
         bool escapeHeld { get { return runKey.Held; } }
         double nextScan, waitSince, lastRareBattleSeen;
@@ -493,7 +496,7 @@ namespace MovementPrototype {
             output.LeaseRequired=managedMode;
             controller = new Controller(output);
             output.RunKey=runKey;
-            Text="Movement Controller v2.1.6 — testing prototype";
+            Text="CRT v1 — Movement Controller v2.1.6";
             ClientSize=new Size(630,900); MinimumSize=new Size(650,780);
             Font=new Font("Segoe UI",10); StartPosition=FormStartPosition.CenterScreen;
             var flow=new FlowLayoutPanel { Dock=DockStyle.Fill, FlowDirection=FlowDirection.TopDown, WrapContents=false, Padding=new Padding(22), AutoScroll=true };
@@ -527,7 +530,9 @@ namespace MovementPrototype {
             flow.Controls.Add(encounters);
             flow.Controls.Add(new Label {Text="Run Away key: Right Shift (pressed briefly, then released)",AutoSize=true});
             flow.Controls.Add(clickFallback);
-            flow.Controls.Add(Row("Target names",targetNames));
+            flow.Controls.Add(Row("Protected targets",targetNames));
+            flow.Controls.Add(new Label {Text="Enter both Pokémon names, separated by commas, semicolons, or new lines. Listed targets are never sent to Run; exact names use this profile's catch settings when auto-catch is enabled. Near or unreadable names remain protected.",AutoSize=true,MaximumSize=new Size(560,0)});
+            if(!managedMode)flow.Controls.Add(prepareSetup);
             InitializeCatchUi(flow);
             flow.Controls.Add(alerts); flow.Controls.Add(encounterStatus); flow.Controls.Add(Row(checkEncounter,screenReading));
             checkEncounter.Click += delegate { Guard(delegate {
@@ -556,6 +561,13 @@ namespace MovementPrototype {
             emergency.Click += delegate { Guard(delegate { EmergencyAll(); }); };
             reset.Click += delegate { Guard(delegate { lastError=null; ReleaseEscape(); controller.Reset(); }); };
             capture.Click += delegate { RefreshWindows(); };
+            prepareSetup.Click += delegate { Guard(delegate {
+                PreparePro(targetNames.Text,continueRepel.Checked);
+                if(!autoCatch.Checked) {
+                    prepareCatchRequired=true;
+                    OpenCatchSettings();
+                }
+            }); };
             targets.SelectedIndexChanged += delegate {
                 var selected=targets.SelectedItem as WindowChoice;
                 output.Target=selected==null ? IntPtr.Zero : selected.Handle;
@@ -657,12 +669,16 @@ namespace MovementPrototype {
             if(count!=1) throw new InvalidOperationException("Open exactly one PROClient window before preparing automatic mode.");
             targets.SelectedItem=match; targetNames.Text=protectedTarget;
             minHold.Value=maxHold.Value=.30m;minGap.Value=maxGap.Value=.05m;
+            background.Checked=false;
             untilStop.Checked=true; external.Checked=true; encounters.Checked=true; autoFocus.Checked=true;
             continueRepel.Checked=renewRepel;
+            autoCatch.Checked=CatchConfigurationMatchesTargets();
             controller.Stop("Ready — external input armed; press F8 in PRO");
-            encounterStatus.Text="Ready — visual watcher starts with F8; encounter OCR stays idle until a battle.";
+            encounterStatus.Text=autoCatch.Checked
+                ? "Full setup ready — protected targets will be caught; press F8 to start."
+                : "Movement and flee are ready. Configure a tested catch recipe for these targets, then press F8 to start.";
             RefreshState();
-            Activity("Automatic mode prepared; protected target: "+protectedTarget+". Waiting for F8 in PRO.");
+            Activity("Automatic mode prepared; protected targets: "+protectedTarget+"; auto-catch="+autoCatch.Checked+". Waiting for F8.");
         }
         void RefreshWindows() {
             if(controller.Running || pendingStart || controller.Held.HasValue) return;
@@ -750,6 +766,7 @@ namespace MovementPrototype {
             var settings=ReadSettings();
             if(settings.AutoFocus && !output.Ready() && !output.Busy()) output.RequestFocus();
             controller.Start(settings,clock.Elapsed.TotalSeconds,WatchGameScene());
+            if(encounters.Checked) encounterStatus.Text="Protecting: "+targetNames.Text.Trim()+". Other readable wild Pokémon will run.";
         }
         bool WatchGameScene() {return encounters.Checked || continueRepel.Checked || output.External && Native.Title(output.Target)=="PROClient";}
         void ReleaseEscape() { runKey.Release(); }
@@ -913,7 +930,7 @@ namespace MovementPrototype {
             if(visualDecision==VisualDecision.Move) {
                 if(rareCatchPending) {
                     controller.Pause(true,now);
-                    encounterStatus.Text="Rare form detected — waiting for the battle to be visible.";
+                    encounterStatus.Text="Rare encounter protected — waiting for the battle to be visible.";
                     if(now-lastRareBattleSeen>=12)StopForRareEncounter("battle could not be reconfirmed");
                     return;
                 }
@@ -940,7 +957,7 @@ namespace MovementPrototype {
             state.ForeColor=controller.Latched ? Color.Firebrick : Color.DarkSlateGray;
             detail.Text=managedMode ? (managedArmed ? (output.LeaseGranted ? "Shared input — this window has focus" : "Shared input — waiting for this window's turn") : "Two-window profile — input starts only from the shared controls") : hotkeys ? (output.External ? (autoFocus.Checked ? "EXTERNAL INPUT — auto-return requested; Windows may refuse" : "EXTERNAL INPUT — focus loss stops the run") : "PRACTICE — no external key events") : "F8/F10 busy — close another controller or shortcut app. Retrying automatically.";
             bool edit=!managedArmed && !controller.Running && !controller.Held.HasValue && !pendingStart && !escapeHeld && !previewPending && !scanning;
-            foreach(Control c in new Control[] {first,second,minHold,maxHold,minGap,maxGap,external,capture,targets,untilStop,background,autoFocus,targetNames}) c.Enabled=edit;
+            foreach(Control c in new Control[] {first,second,minHold,maxHold,minGap,maxGap,external,capture,targets,untilStop,background,autoFocus,targetNames,prepareSetup}) c.Enabled=edit;
             continueRepel.Enabled=edit && !background.Checked;
             encounters.Enabled=edit && !background.Checked;
             clickFallback.Enabled=edit && !background.Checked;
@@ -963,7 +980,7 @@ namespace MovementPrototype {
             nextScan=capturedAt+.08;
             try {
                 string text;RunButtonCandidate candidate=null;ChromeReading frameChrome=null;
-                int frameWidth=0,frameHeight=0;bool rareEncounter=false;string headerSignature=null,announcement=null,feedText="";
+                int frameWidth=0,frameHeight=0;bool rareEncounter=false;RareEncounterPrompt rarePrompt=null;string headerSignature=null,announcement=null,feedText="";
                 HashSet<ulong> feedHighlights=null;
                 var capturedWallTime=DateTime.Now;Rectangle? headingArea=null;ChromeReading previewScene=null;
                 using(var image=Native.CaptureClient(output.Target)) {
@@ -974,7 +991,7 @@ namespace MovementPrototype {
                         if(chrome.Kind!=ChromeKind.Battle)return;
                         battleOcrCalls++;
                         bool reuse=SameControls(image,chrome);
-                        var notice=LocalOcr.ReadRareEncounterNotice(image);
+                        var notice=LocalOcr.ReadRareEncounterPrompt(image);
                         var feedArea=LocalOcr.EncounterFeedArea(image.Size);
                         feedHighlights=LocalOcr.EncounterFeedHighlights(image);
                         var feed=screenedFeed==null || !feedHighlights.IsSubsetOf(screenedFeed)
@@ -987,7 +1004,7 @@ namespace MovementPrototype {
                             LocalOcr.ReadBattle(image,chrome.Header,stableCount>=1 && !reuse,
                                 chrome.BattleBox.HasValue ? (Rectangle?)BattleRegions.Menu(chrome,image.Size) : null);
                         await System.Threading.Tasks.Task.WhenAll(notice,opponent,feed);
-                        rareEncounter=notice.Result;
+                        rarePrompt=notice.Result;rareEncounter=rarePrompt.Visible;
                         candidate=opponent.Result;
                         headingArea=candidate.IdentityBounds ?? chrome.Header;
                         headerSignature=VerifiedHeader.Signature(image,headingArea.Value);
@@ -1013,12 +1030,20 @@ namespace MovementPrototype {
                     ProtectRareEncounter();
                 }
                 if(!previewOnly && (visualEpoch!=scene.Epoch || (candidate!=null && lastChrome!=ChromeKind.Battle)))return;
-                if(clock.Elapsed.TotalSeconds-capturedAt>2.5) { StopAll("Stopped — recognition too slow; check manually"); return; }
+                if(clock.Elapsed.TotalSeconds-capturedAt>2.5) {
+                    if(!previewOnly && rareEncounter) {
+                        Activity("RARE ENCOUNTER: slow scan; rechecking the current popup before input");
+                        await ClickRareEncounterOk(rarePrompt);
+                        return;
+                    }
+                    StopAll("Stopped — recognition too slow; check manually"); return;
+                }
                 if(!output.Foreground() || !output.Available() || (!previewOnly && !output.Ready())) {
                     if(autoFocus.Checked && !output.Foreground()) controller.Tick(clock.Elapsed.TotalSeconds);
                     else StopAll("Stopped — target lost focus during reading");
                     return;
                 }
+                if(!previewOnly && rareEncounter)await ClickRareEncounterOk(rarePrompt);
                 if(!rareCatchPending && feedHighlights!=null) {
                     if(screenedFeed==null)screenedFeed=new HashSet<ulong>();
                     screenedFeed.UnionWith(feedHighlights);
@@ -1060,13 +1085,39 @@ namespace MovementPrototype {
         void ProtectRareEncounter() {
             if(rareCatchPending)return;
             rareCatchPending=true;
-            lastRareBattleSeen=clock.Elapsed.TotalSeconds;
+            lastRareBattleSeen=rarePopupDetectedAt=clock.Elapsed.TotalSeconds;
+            rarePopupClickAttempts=0;rarePopupNextClick=rarePopupLastClick=0;
             stableCount=0;stableName="";
             confirmedOpponent=null;confirmedOpponentPixels=screenedOpponentPixels=null;screenedFeed=null;chatNeedsCheck=false;screenedAnnouncementText="";
             readGrace.Reset();
             ReleaseEscape();
             controller.Pause(true,clock.Elapsed.TotalSeconds);
             Activity("RARE ENCOUNTER: escape disabled for this battle");
+        }
+        async Task ClickRareEncounterOk(RareEncounterPrompt prompt) {
+            double now=clock.Elapsed.TotalSeconds;
+            if(!rareCatchPending || prompt==null || !prompt.Visible)return;
+            if(rarePopupClickAttempts>=2) {
+                if(now-rarePopupLastClick>=1.5)StopForRareEncounter("the popup stayed open after two OK attempts; handle it manually");
+                return;
+            }
+            if(now<rarePopupNextClick || !output.Ready() || output.Busy())return;
+            using(var fresh=Native.CaptureClient(output.Target)) {
+                double verifiedAt=clock.Elapsed.TotalSeconds;
+                var current=await LocalOcr.ReadRareEncounterPrompt(fresh);
+                if(!current.Visible)return;
+                if(!current.OkPoint.HasValue) {
+                    encounterStatus.Text="Rare encounter protected — verifying the popup's OK button.";
+                    rarePopupNextClick=clock.Elapsed.TotalSeconds+.25;
+                    if(clock.Elapsed.TotalSeconds-rarePopupDetectedAt>=4)StopForRareEncounter("could not verify the popup OK button; handle it manually");
+                    return;
+                }
+                if(!output.Ready() || output.Busy() || clock.Elapsed.TotalSeconds-verifiedAt>CatchFlow.MaximumFrameAge)return;
+                Native.ClickClient(output.Target,output.Process,current.OkPoint.Value,clock);
+            }
+            rarePopupClickAttempts++;rarePopupLastClick=clock.Elapsed.TotalSeconds;rarePopupNextClick=rarePopupLastClick+.75;
+            Activity("RARE ENCOUNTER: verified OK clicked; waiting for popup to close before catching");
+            encounterStatus.Text="Rare encounter protected — OK clicked; waiting to start the catch sequence.";
         }
         void StopForRareEncounter(string detail) {
             string reason="RARE ENCOUNTER — "+detail;
@@ -1096,11 +1147,11 @@ namespace MovementPrototype {
                         readGrace.Reset();
                     }
                     if(rareNoticeVisible) {
-                        encounterStatus.Text="Rare form detected — waiting for the notice to close.";
+                        encounterStatus.Text="Rare encounter protected — waiting for the popup to close.";
                     } else if(freshOpponent) {
                         BeginCatch(reading.Name,headingArea,headerSignature,true);
                     } else {
-                        encounterStatus.Text="Rare form detected — reading opponent.";
+                        encounterStatus.Text="Rare encounter protected — reading the opponent.";
                         if(readGrace.Expired(now))StopForRareEncounter("opponent name could not be confirmed");
                     }
                     return;
@@ -1468,15 +1519,20 @@ namespace MovementPrototype {
                 results.AddRange(RunButtonMatch.Tests());
                 results.AddRange(VisualSceneGate.Tests());
                 Check(EncounterRecognition.RareEncounterNotice("You have encountered a rare form!") &&
+                    EncounterRecognition.RareEncounterNotice("You encountered a rare form Pokemon!") &&
                     EncounterRecognition.RareEncounterNotice("Notice\nYou\u2019ve encountered a rare\nform!\nOK") &&
-                    EncounterRecognition.RareEncounterNotice("You got a rare encounter!"),
-                    "Personal rare-form modal variants and line wraps");
+                    EncounterRecognition.RareEncounterNotice("You got a rare encounter!") &&
+                    EncounterRecognition.RareEncounterNotice("You encountered a Shiny Pokemon!") &&
+                    EncounterRecognition.RareEncounterNotice("You have encountered a shiny Gastly!") &&
+                    EncounterRecognition.RareEncounterNotice("You\u2019ve encountered a shiny\nMr. Mime!"),
+                    "Personal rare-form and species-named shiny modal variants, including line wraps");
                 Check(!EncounterRecognition.RareEncounterNotice("A player encountered a rare form!") &&
                     !EncounterRecognition.RareEncounterNotice("Trainer: You have encountered a rare form!") &&
                     !EncounterRecognition.RareEncounterNotice("You have encountered a rare form guide") &&
                     !EncounterRecognition.RareEncounterNotice("VS. Wild Mimikyu"),
                     "Global notices, chat text, unrelated text and species do not trigger rare protection");
                 results.Add("PASS: rare-form protection matches personal notices independently of species and rejects public announcements");
+                results.AddRange(RareEncounterPromptMatch.Tests());
                 var battleTime=new DateTime(2026,11,19,15,55,8);
                 var chat="[15:55:05] Infamouro encountered a shiny Gastly.\n[15:55:08] Advay0 encountered a Halloween Seedot.";
                 Check(EncounterRecognition.RareEncounterAnnouncement("AdvayO VS. Wild Seedot",chat,"seedot",battleTime,battleTime.AddSeconds(2))!=null,
@@ -1561,13 +1617,28 @@ namespace MovementPrototype {
                 }
                 using(var frame=new Bitmap(1080,680))using(var g=Graphics.FromImage(frame))using(var font=new Font("Segoe UI",12,FontStyle.Bold)) {
                     g.Clear(Color.FromArgb(38,63,50));
-                    g.FillRectangle(Brushes.DimGray,310,248,460,98);
-                    g.DrawString("You've encountered a rare form!",font,Brushes.White,362,275);
-                    g.DrawString("OK",font,Brushes.White,525,310);
+                    g.FillRectangle(Brushes.DimGray,310,380,460,26);
+                    g.FillRectangle(Brushes.MidnightBlue,310,406,460,114);
+                    g.FillRectangle(Brushes.DimGray,610,520,160,70);
+                    g.DrawString("Rare Encounter!",font,Brushes.LightGray,430,382);
+                    g.DrawString("You encountered a rare form Pokemon!",font,Brushes.White,362,445);
+                    g.DrawString("OK",font,Brushes.White,675,545);
                     g.Flush();
                     var timer=Stopwatch.StartNew();
-                    Check(LocalOcr.ReadRareEncounterNotice(frame).GetAwaiter().GetResult(),"OCR detects the personal rare-form popup");
+                    var rarePopup=LocalOcr.ReadRareEncounterPrompt(frame).GetAwaiter().GetResult();
+                    Check(rarePopup.Visible && rarePopup.OkPoint.HasValue && rarePopup.OkPoint.Value.X>600 && rarePopup.OkPoint.Value.Y>340,
+                        "OCR detects PRO's rare-form popup and locates its OK button: visible="+rarePopup.Visible+" point="+rarePopup.OkPoint);
                     noticeReadMs=timer.ElapsedMilliseconds;
+                    g.Clear(Color.FromArgb(38,63,50));
+                    g.FillRectangle(Brushes.DimGray,310,380,460,26);
+                    g.FillRectangle(Brushes.MidnightBlue,310,406,460,114);
+                    g.FillRectangle(Brushes.DimGray,610,520,160,70);
+                    g.DrawString("Rare Encounter!",font,Brushes.LightGray,430,382);
+                    g.DrawString("You encountered a Shiny Pokemon!",font,Brushes.White,362,445);
+                    g.DrawString("OK",font,Brushes.White,675,545);
+                    g.Flush();
+                    var shinyPopup=LocalOcr.ReadRareEncounterPrompt(frame).GetAwaiter().GetResult();
+                    Check(shinyPopup.Visible && shinyPopup.OkPoint.HasValue,"OCR detects PRO's shiny popup and locates its OK button");
                     g.Clear(Color.FromArgb(38,63,50));
                     g.DrawString("A player encountered a rare form!",font,Brushes.White,615,494);
                     g.DrawString("You have encountered a rare form!",font,Brushes.White,615,608);

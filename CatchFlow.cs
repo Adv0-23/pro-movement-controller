@@ -45,6 +45,7 @@ namespace MovementPrototype {
         public double CapturedAt;
         public CatchView View;
         public bool Wild,Ready,Success,Failure,WorldStable,RareEncounter;
+        public RareEncounterPrompt RarePrompt;
         public string Opponent,ActivePokemon,LeadPokemon,Message="",MessageKey="",FailureReason;
         public Dictionary<CatchActionKind,CatchControl> Controls=new Dictionary<CatchActionKind,CatchControl>();
         public Rectangle HeaderSeal,OwnSeal,ResultArea;

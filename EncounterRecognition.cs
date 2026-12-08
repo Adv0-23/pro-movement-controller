@@ -38,19 +38,41 @@ namespace MovementPrototype {
             using(var g=Graphics.FromImage(result)) {g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;g.DrawImage(image,new Rectangle(0,0,result.Width,result.Height),area,GraphicsUnit.Pixel);}
             return result;
         }
-        public static async Task<bool> ReadRareEncounterNotice(Bitmap image) {
+        public static async Task<RareEncounterPrompt> ReadRareEncounterPrompt(Bitmap image) {
             // The encounter popup is in the game viewport, above the chat feed.
             var viewport=new Rectangle(0,0,image.Width,Math.Max(1,image.Height*4/5));
             double scale=Math.Max(1,Math.Min(2,1440.0/viewport.Width));
             var notice=await ReadCatchRegion(image,viewport,scale:scale);
-            if(EncounterRecognition.RareEncounterNotice(notice.Text))return true;
+            bool visible=EncounterRecognition.RareEncounterNotice(notice.Text);
+            var button=visible ? RareEncounterPromptMatch.FindOk(notice,image.Size) : (Point?)null;
+            if(visible && button.HasValue)return new RareEncounterPrompt {Visible=true,OkPoint=button};
+            if(visible) {
+                // The modal's OK button can sit below the upper viewport crop. Only after a notice is found,
+                // inspect the whole client to locate its button; ordinary battle scans keep the smaller OCR region.
+                var fullClient=new Rectangle(0,0,image.Width,image.Height);
+                var full=await ReadCatchRegion(image,fullClient,scale:scale);
+                if(EncounterRecognition.RareEncounterNotice(full.Text)) {
+                    button=RareEncounterPromptMatch.FindOk(full,image.Size);
+                    if(button.HasValue)return new RareEncounterPrompt {Visible=true,OkPoint=button};
+                }
+                var contrast=await ReadCatchRegion(image,fullClient,contrast:true,scale:2);
+                if(EncounterRecognition.RareEncounterNotice(contrast.Text)) {
+                    button=RareEncounterPromptMatch.FindOk(contrast,image.Size);
+                    if(button.HasValue)return new RareEncounterPrompt {Visible=true,OkPoint=button};
+                }
+            }
 #if LINUX
-            var center=Rectangle.FromLTRB(image.Width/7,image.Height/7,image.Width*6/7,image.Height*4/5);
+            var center=Rectangle.FromLTRB(image.Width/10,image.Height/10,image.Width*9/10,image.Height*4/5);
             var clean=await ReadCatchRegion(image,center,contrast:true,scale:2);
-            return EncounterRecognition.RareEncounterNotice(clean.Text);
-#else
-            return false;
+            if(EncounterRecognition.RareEncounterNotice(clean.Text)) {
+                visible=true;
+                button=RareEncounterPromptMatch.FindOk(clean,image.Size);
+            }
 #endif
+            return new RareEncounterPrompt {Visible=visible,OkPoint=button};
+        }
+        public static async Task<bool> ReadRareEncounterNotice(Bitmap image) {
+            return (await ReadRareEncounterPrompt(image)).Visible;
         }
         public static Rectangle EncounterFeedArea(Size size) {
             int left=(int)(size.Width*.57),top=(int)(size.Height*.72);
@@ -471,6 +493,65 @@ namespace MovementPrototype {
         }
 #endif
     }
+    public sealed class RareEncounterPrompt {
+        public bool Visible;
+        public Point? OkPoint;
+    }
+    public static class RareEncounterPromptMatch {
+        static PointF Center(RectangleF r) {return new PointF(r.Left+r.Width/2,r.Top+r.Height/2);}
+        public static Point? FindOk(CatchTextRegion region,Size size) {
+            if(region==null || !EncounterRecognition.RareEncounterNotice(region.Text))return null;
+            // OCR can clip the first letters of the centered title while retaining the distinctive Encounter word.
+            var titles=region.Rows.FindAll(row=>Regex.IsMatch(row.Text ?? "",@"\bEncounter\b",RegexOptions.IgnoreCase));
+            if(titles.Count!=1)return null;
+            var title=titles[0].Bounds;var tc=Center(title);
+            var buttonWords=new List<ButtonWord>();
+            foreach(var row in region.Rows)foreach(var word in row.Words) {
+                string button=Regex.Replace((word.Text ?? "").Trim().TrimEnd('!','.',','),@"0","O");
+                if(String.Equals(button,"OK",StringComparison.OrdinalIgnoreCase))buttonWords.Add(word);
+            }
+            if(buttonWords.Count!=1)return null;
+            var ok=buttonWords[0].Center;
+            if(ok.X<0 || ok.Y<=title.Bottom || ok.X>=size.Width || ok.Y>=size.Height*.97)return null;
+            var candidates=new HashSet<Point>();
+            for(int start=0;start<region.Rows.Count;start++) {
+                for(int length=1;length<=3 && start+length<=region.Rows.Count;length++) {
+                    string text="";RectangleF bounds=RectangleF.Empty;bool first=true;
+                    for(int i=start;i<start+length;i++) {
+                        text+=(text.Length==0 ? "" : "\n")+region.Rows[i].Text;
+                        bounds=first ? region.Rows[i].Bounds : RectangleF.Union(bounds,region.Rows[i].Bounds);first=false;
+                    }
+                    if(!EncounterRecognition.RareEncounterNotice(text) || bounds.Top<=title.Bottom || bounds.Bottom>=ok.Y)continue;
+                    var body=Center(bounds);
+                    if(Math.Abs(tc.X-body.X)>size.Width*.18 || ok.Y-bounds.Bottom>size.Height*.40 ||
+                        ok.X<bounds.Right-size.Width*.08 || ok.X>bounds.Right+size.Width*.12 ||
+                        Math.Abs(ok.X-tc.X)>size.Width*.40)continue;
+                    candidates.Add(new Point((int)ok.X,(int)ok.Y));
+                }
+            }
+            if(candidates.Count!=1)return null;
+            foreach(var candidate in candidates)return candidate;
+            return null;
+        }
+        public static List<string> Tests() {
+            var region=new CatchTextRegion {Text="Rare Encounter!\nYou encountered a rare form Pokemon!\nOK"};
+            region.Rows.Add(new CatchTextRow {Text="Rare Encounter!",Bounds=new RectangleF(380,80,200,30)});
+            region.Rows.Add(new CatchTextRow {Text="You encountered a rare form Pokemon!",Bounds=new RectangleF(230,140,500,30)});
+            var ok=new CatchTextRow {Text="OK",Bounds=new RectangleF(675,290,50,34)};
+            ok.Words.Add(new ButtonWord("OK",690,298,20,18));region.Rows.Add(ok);
+            var point=FindOk(region,new Size(968,460));
+            if(!point.HasValue || Math.Abs(point.Value.X-700)>1 || Math.Abs(point.Value.Y-307)>1)
+                throw new Exception("A unique OK button under the rare notice should be located");
+            ok.Words.Add(new ButtonWord("OK",620,298,20,18));
+            if(FindOk(region,new Size(968,460)).HasValue)
+                throw new Exception("Duplicate OK labels must not authorize a modal click");
+            region.Text="You encountered a rare form Pokemon!\nOK";
+            region.Rows.RemoveAt(0);
+            if(FindOk(region,new Size(968,460)).HasValue)
+                throw new Exception("A notice without the modal title must not authorize a click");
+            return new List<string> {"PASS: rare-popup click needs one geometrically matched OK button and an Encounter title; duplicate or missing modal evidence is rejected"};
+        }
+    }
     public sealed class EncounterReading {
         public string Name;
         public bool Battle, Commands, Overworld, Ambiguous;
@@ -496,8 +577,14 @@ namespace MovementPrototype {
             return names;
         }
         public static bool RareEncounterNotice(string text) {
-            return Regex.IsMatch(text ?? "",
-                @"(?:^|\n)[ \t]*You\s*(?:have\s+|['\u2019]?ve\s+)encountered\s+(?:a\s+)?(?:rare\s+(?:form|encounter)|shiny\s+Pok[e\u00e9]mon)[!?. \t]*(?=\r?$|\r?\n)|(?:^|\n)[ \t]*You\s+got\s+a\s+rare\s+encounter[!?. \t]*(?=\r?$|\r?\n)",
+            text=text ?? "";
+            if(Regex.IsMatch(text,
+                @"(?:^|\n)[ \t]*You\s*(?:have\s+|['\u2019]?ve\s+)?encountered\s+(?:a\s+)?rare\s+(?:form|encounter)(?:\s+Pok[e\u00e9]mon)?[!?. \t]*(?=\r?$|\r?\n)|(?:^|\n)[ \t]*You\s+got\s+a\s+rare\s+encounter[!?. \t]*(?=\r?$|\r?\n)",
+                RegexOptions.IgnoreCase))return true;
+            // PRO's popup uses "You encountered a Shiny Pokémon!"; tolerate a species name or OCR line wrap too.
+            // This reader is restricted to the viewport notice area, so any non-empty species text is a safe stop signal.
+            return Regex.IsMatch(text,
+                @"(?:^|\n)[ \t]*You\s*(?:(?:have\s+)|['\u2019]?ve\s+)?encountered\s+(?:a\s+)?shiny\s+\S[^\r\n]*[!?. \t]*(?=\r?$|\r?\n)",
                 RegexOptions.IgnoreCase);
         }
         public static string RareEncounterAnnouncement(string caption,string feed,string species,DateTime battleStart,DateTime capturedAt) {

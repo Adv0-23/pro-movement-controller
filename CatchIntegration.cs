@@ -28,23 +28,44 @@ namespace MovementPrototype {
             var names=new List<string>(EncounterRecognition.Targets(targetNames.Text));names.Sort(StringComparer.Ordinal);
             return String.Join(", ",names);
         }
-        void InitializeCatchUi(FlowLayoutPanel flow) {
-            catchSettingsPath=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,managedMode ? "catch-settings-"+statsName.Replace("visual-stats-","") : "catch-settings.json");
-            try {catchConfig=CatchSettingsFile.Load(catchSettingsPath);}catch(Exception ex) {Activity("CATCH: settings not loaded: "+ex.Message);}
-            flow.Controls.Add(autoCatch);flow.Controls.Add(Row(catchSettings,checkCatch));
-            flow.Controls.Add(new Label {Text="Rare-form notices use the saved catch recipe for any confirmed species.",AutoSize=true,MaximumSize=new Size(570,0)});
-            catchSettings.Click+=delegate {Guard(delegate {
+        bool CatchConfigurationMatchesTargets() {
+            try {
+                if(catchConfig==null || !String.Equals(catchConfig.ProtectedTargets,TargetKey(),StringComparison.Ordinal))return false;
+                catchConfig.Validate();
+                return true;
+            } catch(Exception) {return false;}
+        }
+        void OpenCatchSettings() {
+            Guard(delegate {
                 if(controller.Running || scanning || managedArmed)return;
-                string key=TargetKey();catchDialogOpen=true;
+                string key=TargetKey();bool preparing=prepareCatchRequired;catchDialogOpen=true;
                 try {
                     using(var dialog=new CatchSettingsDialog(catchConfig,key)) {
                         if(dialog.ShowDialog(TopLevelControl)==DialogResult.OK) {
                             CatchSettingsFile.Save(catchSettingsPath,dialog.Settings);catchConfig=dialog.Settings;
-                            encounterStatus.Text="Catching settings saved for "+key+". Enable Auto-catch when ready.";
+                            bool ready=CatchConfigurationMatchesTargets();
+                            if(preparing && ready) {
+                                autoCatch.Checked=true;
+                                encounterStatus.Text="Full setup ready — tested catch recipe saved. Press F8 to start.";
+                            } else if(preparing) {
+                                autoCatch.Checked=false;
+                                encounterStatus.Text="Recipe saved but not armed — finish its tested-sequence check before auto-catch.";
+                            } else {
+                                encounterStatus.Text=ready
+                                    ? "Catching settings saved for "+key+". Auto-catch is ready when enabled."
+                                    : "Catching settings saved for "+key+". Complete the tested-sequence check before auto-catch.";
+                            }
                         }
                     }
-                }finally {catchDialogOpen=false;RefreshState();}
-            });};
+                } finally {catchDialogOpen=false;prepareCatchRequired=false;RefreshState();}
+            });
+        }
+        void InitializeCatchUi(FlowLayoutPanel flow) {
+            catchSettingsPath=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,managedMode ? "catch-settings-"+statsName.Replace("visual-stats-","") : "catch-settings.json");
+            try {catchConfig=CatchSettingsFile.Load(catchSettingsPath);}catch(Exception ex) {Activity("CATCH: settings not loaded: "+ex.Message);}
+            flow.Controls.Add(autoCatch);flow.Controls.Add(Row(catchSettings,checkCatch));
+            flow.Controls.Add(new Label {Text="Rare-form and shiny notices use this profile's saved catch recipe for any confirmed species.",AutoSize=true,MaximumSize=new Size(570,0)});
+            catchSettings.Click+=delegate {OpenCatchSettings();};
             checkCatch.Click+=delegate {Guard(delegate {
                 if(!output.Available())throw new InvalidOperationException("Select a visible game window first.");
                 StopAll("Read-only catching check queued");catchPreviewPending=true;previewPending=true;previewAt=clock.Elapsed.TotalSeconds+3;
@@ -67,9 +88,9 @@ namespace MovementPrototype {
             catchFlow.Start(catchConfig,species,rare ? 1 : stableCount,clock.Elapsed.TotalSeconds,rare);catchWorld.Reset();catchBusy=false;nextCatchScan=0;slowCatchReads=0;
             lastCatchMessage="";lastCatchView="";catchResultArea=catchOwnArea=Rectangle.Empty;catchOwnPixels=null;
             catchIdentityArea=headingArea ?? Rectangle.Empty;catchIdentityPixels=headerSignature;catchBattleChrome=null;
-            Activity("CATCH: started for "+species+(rare ? " (rare form)" : "")+"; bounded recipe; ball limit="+catchConfig.MaximumBalls);
+            Activity("CATCH: started for "+species+(rare ? " (rare encounter)" : "")+"; bounded recipe; ball limit="+catchConfig.MaximumBalls);
             encounterStatus.Text=catchFlow.Status;
-            NotifyCatch(rare ? "Rare form found" : "Target found",species+" — configured catch sequence starting.");
+            NotifyCatch(rare ? "Rare encounter found" : "Target found",species+" — configured catch sequence starting.");
         }
         internal static string RareCatchRoutingTest() {
             using(var app=new App()) {
@@ -130,13 +151,14 @@ namespace MovementPrototype {
                 if(caption.HasValue && catchOwnPixels!=null &&
                     BattleRegions.Own(chrome,image.Size).Contains(catchOwnArea) &&
                     VerifiedHeader.Signature(image,catchOwnArea)==catchOwnPixels)own=catchOwnArea;
-                var notice=!catchStartedFromRareNotice && catchFlow.Phase==CatchPhase.SelectCatcher ? LocalOcr.ReadRareEncounterNotice(image) : null;
+                var notice=!catchStartedFromRareNotice && catchFlow.Phase==CatchPhase.SelectCatcher ? LocalOcr.ReadRareEncounterPrompt(image) : null;
                 var read=LocalOcr.ReadCatch(image,chrome,catchConfig,species,move,slot,++catchFrameId,at,
                     catchFlow.Phase==CatchPhase.SelectCatcher || !String.IsNullOrWhiteSpace(catchConfig.ExpectedLead),
                     catchFlow.Phase==CatchPhase.SelectBall,caption,own,catchFlow.Phase==CatchPhase.WaitBall);
                 if(notice!=null)await System.Threading.Tasks.Task.WhenAll(read,notice);
                 var frame=await read;
-                frame.RareEncounter=notice!=null && notice.Result;
+                frame.RarePrompt=notice==null ? null : notice.Result;
+                frame.RareEncounter=frame.RarePrompt!=null && frame.RarePrompt.Visible;
                 if(frame.Wild && frame.Opponent==species && frame.ActivePokemon==catchConfig.Catcher && !frame.OwnSeal.IsEmpty && frame.OwnSeal!=BattleRegions.Own(chrome,image.Size)) {
                     catchOwnArea=frame.OwnSeal;
                     catchOwnPixels=VerifiedHeader.Signature(image,catchOwnArea);
@@ -179,7 +201,7 @@ namespace MovementPrototype {
                 if(frame.RareEncounter) {
                     ProtectRareEncounter();
                     catchFlow.WaitForNotice(clock.Elapsed.TotalSeconds);
-                    encounterStatus.Text="Rare form detected — waiting for the notice to close.";
+                    await ClickRareEncounterOk(frame.RarePrompt);
                     return;
                 }
                 if(clock.Elapsed.TotalSeconds-frame.CapturedAt>CatchFlow.MaximumFrameAge) {
@@ -210,6 +232,7 @@ namespace MovementPrototype {
                 if(fresh.RareEncounter) {
                     ProtectRareEncounter();
                     catchFlow.WaitForNotice(clock.Elapsed.TotalSeconds);
+                    await ClickRareEncounterOk(fresh.RarePrompt);
                 }
                 if(!pixelCheck && (fresh.RareEncounter || !CatchVision.Reconfirms(action,frame,fresh))) {
                     if(catchFlow.RetryUnsentAction(action))return;

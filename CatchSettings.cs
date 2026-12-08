@@ -51,7 +51,7 @@ namespace MovementPrototype {
             Button save=new Button {Text="Save settings",AutoSize=true},cancel=new Button {Text="Cancel",AutoSize=true,DialogResult=DialogResult.Cancel};footer.Controls.Add(save);footer.Controls.Add(cancel);CancelButton=cancel;
             ball.Items.AddRange(CatchConfig.Balls);catcher.Text=initial.Catcher;party.Value=Math.Max(1,Math.Min(6,initial.PartySlot));maximum.Value=Math.Max(1,Math.Min(100,initial.MaximumBalls));ball.SelectedItem=initial.Ball;if(ball.SelectedIndex<0)ball.SelectedIndex=2;lead.Text=initial.ExpectedLead;resume.Checked=initial.Resume;
             if(initial.Moves!=null)foreach(var move in initial.Moves)moves.Rows.Add(move.Name,move.Slot,move.Uses);
-            verified.Checked=initial.VerifiedRecipe;
+            verified.Checked=initial.VerifiedRecipe && String.Equals(initial.ProtectedTargets,targets,StringComparison.Ordinal);
             add.Click+=delegate {if(moves.Rows.Count<8)moves.Rows.Add("False Swipe",1,1);};
             remove.Click+=delegate {if(moves.CurrentRow!=null)moves.Rows.Remove(moves.CurrentRow);};
             up.Click+=delegate {Shift(-1);};down.Click+=delegate {Shift(1);};

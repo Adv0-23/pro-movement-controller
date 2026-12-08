@@ -1,18 +1,20 @@
-# Movement Controller v2.1.6 — testing prototype
+# CRT v1 — PRO movement-controller testing prototype
 
 Fixes live catching in the compact PRO battle panel: open Fight/Items menus remain readable, the catcher caption is recognized separately from scenery, pixel-font PP counters and the in-battle Choose Item list are supported, and final input checks cover the actual target/catcher captions. Slow initial OCR is discarded and retried; stale screens never receive input.
 
 Capture confirmation reads both the side log and the observed bottom battle-message strip, including exact-species “was successfully caught” wording. Ball animations have a bounded 30-second acknowledgement window. Wild species matching remains exact. An expired Repel prompt pauses without renewal when Continue Repel is off; turning the option off invalidates pending renewal evidence.
 
-Live testing caught a Ralts and a Seedot. A separate Zigzagoon test completed the full cycle, including closing the capture preview and resuming movement. Screen capture to input took 0.79 seconds for False Swipe and 0.86 seconds for the Poké Ball in that run. PRO's battle animations take additional time. A later Seedot test exposed an unreadable ball counter. The final build retries that counter in a tightly scoped region. This last retry passes local checks and still needs a live encounter.
+Earlier live tests caught a Ralts and a Seedot. A Zigzagoon test verified the capture preview and movement resume. Those results predate the current rare-popup changes: the OK-click and catch sequence in v2.1.6 have only been checked locally and still need a supervised live test.
 
 ## Optional auto-catch settings
 
-Click **Catch settings…** in each profile. Choose the catcher's displayed name and party slot, ordered preparation/False Swipe move slots and use counts, ball, maximum balls per target, optional expected leading Pokémon after capture, and **Resume hunting after a confirmed catch**. Save, then enable **Auto-catch exact targets**. It is off on every app launch. Each profile keeps its own local recipe. Changing protected targets requires reviewing the settings again. Draft recipes can be saved; starting requires the tested-sequence checkbox.
+Click **Catch settings…** in each profile. Choose the catcher's displayed name and party slot, ordered preparation/False Swipe move slots and use counts, ball, maximum balls per target, optional expected leading Pokémon after capture, and **Resume hunting after a confirmed catch**. Save, then enable **Auto-catch exact targets**. It is off on every app launch. Each profile keeps its own local recipe. Changing protected targets requires reviewing the settings again. Draft recipes can be saved; starting requires the tested-sequence checkbox. Rare-form and shiny popups use the saved recipe for any confirmed species.
 
 Before starting, manually leave PRO's backpack on its **Balls** tab with the selected ball visible. The controller reads the label and stock; it does not scroll the bag or buy balls. A ball click attempts to use it immediately. Configure your actual catcher and move positions; the app does not infer a team setup. For Mimikyu, use your tested Ghost/Disguise preparation sequence. False Swipe uses are configured and bounded; the app does **not** measure exactly 1 HP. It does not automatically reapply status moves after ball failures or replenish PP.
 
 Two fresh exact target readings enter a separate catching workflow. Movement, Right Shift and Run clicks are blocked throughout it. Every action requires a recognized target and matching menu/control, positive PP or stock where applicable, then a second screen check. The selected catcher must match its displayed name and party slot. A busy-to-ready transition or scoped action message acknowledges each submitted move. Ball failures retry within the configured limit. Near-target and unreadable names remain protected.
+
+To protect two Pokémon in one profile, enable **Protect listed targets** and enter both names in **Protected targets**, separated by commas, semicolons, or new lines (for example, `Mimikyu, Ralts`). Click **Prepare full setup** to select the single visible PRO window and configure movement, target protection, flee behavior and the current Repel option. A matching verified catch recipe is armed automatically; if one is missing, the recipe form opens. You must enter your own catcher, party/move slots and ball, then mark the sequence tested. The setup does not start gameplay by itself: press **F8** when ready. Each listed species is checked before any Run action. With auto-catch off, a target encounter stops and alerts; with it on, exact species matches use that profile's saved catch settings. Changing targets clears the recipe's tested status. The walking scene check uses the game party HUD rather than map colors, so water terrain follows the same movement path. Actual water-map behavior still needs confirmation in the PRO client.
 
 After a controller-thrown ball, capture text or a capture preview for the exact target can confirm a catch. Movement resumes after the preview closes and the world is stable. The optional leading-Pokémon field verifies the party. Unexpected battle exit, fainting, immunity/failure messages, persistent unreadable controls/PP/stock, exhausted limits, slow recognition and focus changes stop for manual attention. Menu navigation, action waits and overall capture duration are bounded. **F8** and **F10** cancel pending input.
 
@@ -20,7 +22,7 @@ Scheduled dual-window handoffs invalidate stale readings and preserve completed 
 
 **Check catch screen (no input)** reports the recognized view, species, catcher and controls through **Show last screen reading**. Per-profile files `catch-settings.json`, `catch-settings-window-1.json` and `catch-settings-window-2.json` stay local and are excluded from Git and release ZIPs.
 
-72 local check groups and Windows OCR fixtures cover the capture workflow, stock and PP limits, capture confirmation, persistence, focus changes, dual turn allowance and final screen checks. Supervise the first run of each configured recipe. Dual-window capture was tested locally.
+Local checks and Windows OCR fixtures cover capture workflow, stock and PP limits, confirmation, persistence, focus changes, dual-turn timing, and final screen checks. They also cover rare-form and shiny popup text and OK-button location. Supervise the first run of each recipe. Dual-window capture was tested locally.
 
 ## Two-window hunting
 
@@ -62,7 +64,7 @@ The previous v1.8 build completed 12 live escapes across five species. Completed
 
 The v1.9 Repel release was live-tested through two repeat renewals. Its historical reports remain available under the v1.9 Git tag. The current reports cover coordinated v2.0 operation. Escape ready-to-action timing is measured from the first observed ready controls to completed input delivery; it includes the visible click's 60 ms hold. A game waiting for its next foreground turn can add latency. Dialogue and escape animations remain controlled by the game.
 
-The local suite has 56 passing check groups plus Windows OCR fixtures and an obscured-prompt rejection check. It covers shared input ownership, release-before-switch, busy-dialogue yielding, balanced interrupted pulses, fair turns, denied focus, independent completion and global emergency stop alongside Repel cancellation/retry budgets, target protection, identity freshness, movement release and the three-member HUD. These checks complement the live test; other resolutions and UI layouts may pause the controller.
+Local checks cover shared input ownership, release-before-switch, dialogue yielding, interrupted movement pulses, fair turns, denied focus, independent completion and emergency stop, plus Repel retry limits, target protection, identity freshness, movement release and party HUD layouts. Other resolutions or UI layouts may pause the controller. The rare-popup flow has not yet been live-tested.
 
 ## Using it
 
@@ -83,7 +85,7 @@ Optional focus return takes focus from other apps and can be refused by Windows.
 
 ## Authorized scope and files
 
-Use live input within explicit PRO staff-approved accounts, environments, actions and time periods. PRO's published rule 5 prohibits unauthorized automated software, including bots and macros. Selecting a window does not supply staff authorization. [Official rules](https://pokemonrevolution.net/forum/topic/108815-overall-game-rules/) checked November 16, 2026. This prototype uses ordinary visible input and local screenshots; it does not modify the game or bypass anti-cheat.
+Use live input only with explicit PRO approval for the account, environment, actions and test period. PRO's published rule 5 prohibits unauthorized automation, including bots and macros. Selecting a window does not grant approval. [Official rules](https://pokemonrevolution.net/forum/topic/108815-overall-game-rules/) checked December 8, 2026. This prototype uses visible input and local screenshots; it does not modify the client or bypass anti-cheat.
 
 Keep **pokemon-names.txt** beside the executable. Runtime requirements are Windows 10/11 x64, .NET Framework 4.x and an English-capable Windows OCR language. Screenshots stay in memory and are not uploaded or saved. The bounded local activity log contains state/species/timing information rather than screenshots or full chat text. It is excluded from the distribution ZIP.
 
