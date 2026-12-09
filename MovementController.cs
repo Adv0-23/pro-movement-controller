@@ -233,6 +233,18 @@ namespace MovementPrototype {
                 if(SendInput(1,new INPUT[] {up},Marshal.SizeOf(typeof(INPUT)))!=1) throw new InvalidOperationException("Mouse release failed. Input stopped; release the mouse button manually.");
             }
         }
+        public static void ScrollClient(IntPtr window,uint expectedProcess,Point point,int delta) {
+            RECT bounds; uint actual; GetWindowThreadProcessId(window,out actual);
+            if(actual!=expectedProcess || GetForegroundWindow()!=window || IsIconic(window) || !GetClientRect(window,out bounds) ||
+                point.X<0 || point.Y<0 || point.X>=bounds.Right || point.Y>=bounds.Bottom || delta==0)
+                throw new InvalidOperationException("Item list target changed; no scroll sent.");
+            var screen=new POINT {X=point.X,Y=point.Y};
+            if(!ClientToScreen(window,ref screen) || !SetCursorPos(screen.X,screen.Y) || GetForegroundWindow()!=window)
+                throw new InvalidOperationException("Focus changed before item-list scroll; no scroll sent.");
+            var wheel=new INPUT {type=0,data=new UNION {mouse=new MOUSE {data=unchecked((uint)delta),flags=0x0800}}};
+            if(SendInput(1,new INPUT[] {wheel},Marshal.SizeOf(typeof(INPUT)))!=1)
+                throw new InvalidOperationException("Windows rejected the item-list scroll. Catching stopped.");
+        }
         public static string Title(IntPtr h) { var s = new System.Text.StringBuilder(512); GetWindowText(h,s,s.Capacity); return s.ToString(); }
     }
 #endif

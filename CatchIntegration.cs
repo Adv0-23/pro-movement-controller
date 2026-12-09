@@ -88,7 +88,9 @@ namespace MovementPrototype {
             catchFlow.Start(catchConfig,species,rare ? 1 : stableCount,clock.Elapsed.TotalSeconds,rare);catchWorld.Reset();catchBusy=false;nextCatchScan=0;slowCatchReads=0;
             lastCatchMessage="";lastCatchView="";catchResultArea=catchOwnArea=Rectangle.Empty;catchOwnPixels=null;
             catchIdentityArea=headingArea ?? Rectangle.Empty;catchIdentityPixels=headerSignature;catchBattleChrome=null;
-            Activity("CATCH: started for "+species+(rare ? " (rare encounter)" : "")+"; bounded recipe; ball limit="+catchConfig.MaximumBalls);
+            Activity("CATCH: started for "+species+(rare ? " (rare encounter)" : "")+
+                (catchConfig.AssumeCatcherActive ? "; configured catcher assumed active; skipping name and party scan" : "; verifying active catcher")+
+                "; bounded recipe; ball limit="+catchConfig.MaximumBalls);
             encounterStatus.Text=catchFlow.Status;
             NotifyCatch(rare ? "Rare encounter found" : "Target found",species+" — configured catch sequence starting.");
         }
@@ -151,10 +153,11 @@ namespace MovementPrototype {
                 if(caption.HasValue && catchOwnPixels!=null &&
                     BattleRegions.Own(chrome,image.Size).Contains(catchOwnArea) &&
                     VerifiedHeader.Signature(image,catchOwnArea)==catchOwnPixels)own=catchOwnArea;
-                var notice=!catchStartedFromRareNotice && catchFlow.Phase==CatchPhase.SelectCatcher ? LocalOcr.ReadRareEncounterPrompt(image) : null;
+                var notice=!catchStartedFromRareNotice && (catchFlow.Phase==CatchPhase.SelectCatcher || catchFlow.Phase==CatchPhase.PrepareMove) ? LocalOcr.ReadRareEncounterPrompt(image) : null;
                 var read=LocalOcr.ReadCatch(image,chrome,catchConfig,species,move,slot,++catchFrameId,at,
                     catchFlow.Phase==CatchPhase.SelectCatcher || !String.IsNullOrWhiteSpace(catchConfig.ExpectedLead),
-                    catchFlow.Phase==CatchPhase.SelectBall,caption,own,catchFlow.Phase==CatchPhase.WaitBall);
+                    catchFlow.Phase==CatchPhase.SelectBall,caption,own,catchFlow.Phase==CatchPhase.WaitBall,
+                    catchFlow.Active && catchConfig.AssumeCatcherActive,catchFlow.WaitingForBagMenu);
                 if(notice!=null)await System.Threading.Tasks.Task.WhenAll(read,notice);
                 var frame=await read;
                 frame.RarePrompt=notice==null ? null : notice.Result;
@@ -211,7 +214,7 @@ namespace MovementPrototype {
                 }
                 slowCatchReads=0;
                 catchBusy=frame.View==CatchView.Busy;
-                string view=frame.View+"; own="+frame.ActivePokemon+"; ready="+frame.Ready+"; ownArea="+frame.OwnSeal;if(view!=lastCatchView) {Activity("CATCH SCREEN: "+view);if(frame.View==CatchView.Moves || frame.View==CatchView.Unknown)Activity("CATCH VIEW READ: "+frame.ReadDetail.Replace('\n',' '));lastCatchView=view;}
+                string view=frame.View+"; own="+frame.ActivePokemon+"; ready="+frame.Ready+"; ownArea="+frame.OwnSeal;if(view!=lastCatchView) {Activity("CATCH SCREEN: "+view);if(frame.View==CatchView.Moves || frame.View==CatchView.Unknown || frame.ActivePokemon==null)Activity("CATCH VIEW READ: "+frame.ReadDetail.Replace('\n',' '));lastCatchView=view;}
                 if(frame.View==CatchView.BallList && catchFlow.Phase==CatchPhase.SelectBall) {
                     var ball=frame.Control(CatchActionKind.UseBall);
                     if(ball==null || ball.Remaining<0)Activity("CATCH STOCK READ: "+frame.ReadDetail);
@@ -226,7 +229,7 @@ namespace MovementPrototype {
                 catchInputPending=true;
                 // Ready commands use a fresh screenshot and exact caption/control
                 // pixels instead of repeating the same expensive OCR on identical text.
-                bool pixelCheck=action.Kind==CatchActionKind.ChooseMove || action.Kind==CatchActionKind.UseBall || action.Kind==CatchActionKind.OpenFight || action.Kind==CatchActionKind.OpenBag;
+                bool pixelCheck=action.Kind==CatchActionKind.ChooseMove || action.Kind==CatchActionKind.UseBall || action.Kind==CatchActionKind.OpenFight || action.Kind==CatchActionKind.OpenBag || action.Kind==CatchActionKind.ScrollItemListToTop;
                 var fresh=pixelCheck ? frame : await CatchSnapshot(species,move,slot);
                 if(!CatchContext(run,epoch))return;
                 if(fresh.RareEncounter) {
@@ -246,7 +249,8 @@ namespace MovementPrototype {
                         StopCatch("Stopped — target, catcher or control pixels changed before input");return;
                     }
                 }
-                Native.ClickClient(output.Target,output.Process,action.Point);
+                if(action.Kind==CatchActionKind.ScrollItemListToTop)Native.ScrollClient(output.Target,output.Process,action.Point,1200);
+                else Native.ClickClient(output.Target,output.Process,action.Point);
                 catchFlow.ActionSent();
                 if(action.Kind==CatchActionKind.UseBall)catchResultArea=fresh.ResultArea;
                 Activity("CATCH ACTION: "+action.Kind+"; "+action.Label+"; balls requested="+catchFlow.BallsUsed+"; screen-to-input="+Math.Round((clock.Elapsed.TotalSeconds-fresh.CapturedAt)*1000)+"ms");

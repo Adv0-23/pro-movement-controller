@@ -1,0 +1,88 @@
+PASS: alternating keys with release and gap
+PASS: hold and gap independently resample within bounds, equal endpoints stay fixed, and emergency stop releases held input
+PASS: run limit releases held key
+PASS: focus loss stops and releases
+PASS: emergency latch, explicit reset, ordinary stop
+PASS: failed key-down triggers release and latches stop
+PASS: failed key-up retains pending key for retry
+PASS: invalid duration and non-movement key rejection
+PASS: delayed tick stops without replaying inputs
+PASS: non-finite starts are rejected; invalid or backward Tick/Pause/YieldTurn timestamps stop safely
+PASS: failed stop release latches input off until reset retries key-up
+PASS: unlimited mode survives elapsed day and stops manually
+PASS: encounter checking starts without a key and pause releases movement
+PASS: focus-loss safety remains active in unlimited mode
+PASS: exact species parsing, target preservation, near-target guard, ambiguous name rejection, and screen classification
+PASS: cropped split headers parse; unclear battle pauses; full-screen chat cannot authorize fleeing
+PASS: observed Seedot Run/Items OCR is accepted only in button crop; target encounters remain protected
+PASS: transient unreadable encounters can recover; persistent unreadability reaches a bounded deadline
+PASS: live Sneasel heading excludes nearby player lines, including split VS/Wild text
+PASS: cropped VS/Wild identity survives intervening level text; missing VS cannot confirm species
+PASS: focus requests honor initial delay, spacing, three-attempt cap, and terminal timeout
+PASS: resume requires stable confirmed focus; request success alone never resumes
+PASS: mouse/modifier activity prevents focus requests and cannot extend the recovery deadline
+PASS: closed, replaced, or minimized targets end focus recovery without further requests
+PASS: repeated focus loss and busy input reset the stable-focus observation
+PASS: stop/emergency cancellation prevents late focus changes; explicit restart resets the policy
+PASS: delayed ticks do not burst requests; invalid clocks and focus-request errors stop recovery
+PASS: auto-return releases before requesting focus, waits for stable focus and a gap, and preserves the original time limit
+PASS: emergency stop cancels focus recovery and prevents later activation attempts
+PASS: denied focus stops after bounded retries without sending another key-down
+PASS: unavailable targets stop without restoration or retry
+PASS: modifier safety and encounter pause remain active with auto-return enabled
+PASS: run-away uses right Shift, releases once, and retries cleanup after failed input
+PASS: brief OCR misses preserve world movement; battle, expired evidence and focus reset pause immediately
+PASS: two recent world readings resume in 250ms; stale readings cannot combine
+PASS: first escape has no fixed delay after two species readings; release checks and retry backoff remain active
+PASS: real controller preserves held movement through OCR misses, releases on battle, resumes promptly after escape, and emergency-stops
+PASS: Run click requires one right-side Run label and an aligned Items anchor; isolated, misaligned and ambiguous text is rejected
+PASS: visible Run clicks reject exact/near targets, changed opponents, unknown names, ambiguous reads and non-battle screens
+PASS: visual watcher distinguishes battle chrome, world/HUD decoration, dark world and blank/login backgrounds
+PASS: walking and startup use visual HUD confirmation without OCR; battle arms recognition; exit resumes after 160ms; focus resets trust
+PASS: no opponent OCR runs while walking, during uncertain transitions, or while an accepted escape is settling
+PASS: inset battle geometry overrides visible world HUD; uncertain battle menus pause rather than authorize movement
+PASS: fixed-scale four-member HUD works across resized game windows; cached layout still rejects missing party evidence
+PASS: rare-form protection matches personal notices independently of species and rejects public announcements
+PASS: rare-popup click needs one geometrically matched OK button and an Encounter title; duplicate or missing modal evidence is rejected
+PASS: fresh personal Halloween Seedot announcement protects a matching battle; other species, senders and stale chat are ignored
+PASS: rare notice blocks escape, catches non-targets after one exact opponent read with a saved recipe; invalid settings stop
+PASS: Run can dispatch on the first ready frame after dialogue screening; pending, rare, protected, changed and reset states block the shortcut
+PASS: Run follows ready controls immediately; dialogue/busy states block input; ignored clicks retry without the old four-second wait
+PASS: accepted failures and ignored-request time are bounded; reset and unknown controls block action
+PASS: visual Run control separates enabled gray/blue hover, busy red and absent buttons
+PASS: verified header reuse requires exact pixel identity; a changed heading forces new OCR
+PASS: dual hunts receive exclusive foreground leases, fair turns, and key release before focus changes
+PASS: unexpected focus and manual input revoke stale work; busy input and denied focus stop within bounded attempts
+PASS: a completed hunt leaves the other active; global emergency stop cancels both; duplicate windows are rejected
+PASS: busy battle dialogue yields its turn to the other hunt immediately after current recognition completes
+PASS: catch screen revalidation receives a longer bounded turn allowance and cannot hold foreground indefinitely
+PASS: malformed Soak counters 702 and 1002 get a slot-specific retry whose pixels are sealed before input
+PASS: small-window move OCR isolates the configured card and requires the exact learned move
+PASS: compact pixel-font PP accepts only a unique current/total pair; ambiguous, exhausted and impossible counters remain blocked
+PASS: catcher OCR tolerates one unique missing letter while pixel seals cover caption/control evidence and exclude unrelated scenery
+PASS: catching settings reject damaging recipes and unbounded stock use, and require two exact target readings
+PASS: compact battle OCR aliases still require all four aligned controls plus ready pixels; legacy settings load without the removed checkbox
+PASS: active-catcher mode recovers a missing Pokémon caption only from the aligned three-button grid and ready pixels; party input remains unavailable
+PASS: confirmed party-slot mismatch stops with a specific catcher-settings message
+PASS: configured False Swipe, one ball, exact capture acknowledgement and stable world complete the sequence; world alone cannot resume
+PASS: capture preview requires the exact species and an owned throw; its close and stable world complete the flow; wrong/absent results and a changed lead remain blocked
+PASS: escape from balls retries only within the configured cap; zero PP and empty stock stop before input
+PASS: wrong species, stale frames, revoked foreground lease, handoff epochs, emergency cancellation and unconfirmed battle exit authorize no catching input
+PASS: ordered preparation and repeated False Swipe turns are acknowledged individually; catcher selection requires matching name and party slot
+PASS: ignored menus and unacknowledged attacks reach bounded stops; optional expected leading Pokémon is verified before resume
+PASS: transient missing catcher waits for a fresh caption; move acknowledgement survives a blank frame and advances when commands return
+PASS: already-active catcher profile bypasses only name/party checks and persists its explicit setting
+PASS: changing button pixels triggers a bounded fresh read before a move or throw; unsent balls do not consume the budget
+PASS: scoped OCR parses four move/PP anchors and accented ball names with stock; unrelated messages and other species cannot confirm a catch
+PASS: second-screen validation checks the same species, menu, control, position, active catcher and stock before input
+PASS: profile recipe persistence and deep copies keep each window's configuration independent
+PASS: inactive shared profiles reject key-down, while revoked leases retain key-release cleanup
+PASS: short shared turns alternate their starting direction even when configured holds are interrupted
+PASS: Repel renewal accepts only the exact expired/use-another prompt for Repel, Super Repel or Max Repel
+PASS: purchases, releases, unrelated items, chat/extra text and ambiguous/misaligned buttons never authorize Repel clicks
+PASS: cheap dialog geometry triggers a cropped read; ordinary world colors trigger no prompt OCR
+PASS: unchecked Repel releases movement and pauses on renewal dialog without scheduling item input
+PASS: Repel requires two recent matching prompt reads and blocks absent/stale evidence
+PASS: dialog disappearance, changed geometry and stop/focus reset invalidate pending renewal
+PASS: ignored Repel clicks retry only with fresh reads and stop after a bounded deadline
+PASS: owned Right Shift avoids self-stop; manual Right Shift, Left Shift and other modifiers retain safety checks

@@ -11,7 +11,7 @@ namespace MovementPrototype {
     public sealed class CatchConfig {
         public string Catcher="",Ball="Ultra Ball",ExpectedLead="",ProtectedTargets="";
         public int PartySlot=1,MaximumBalls=10;
-        public bool Resume=true;
+        public bool Resume=true,AssumeCatcherActive;
         public List<CatchMove> Moves=new List<CatchMove> {new CatchMove()};
         public static readonly string[] AllowedMoves={"False Swipe","Soak","Spore","Hypnosis","Sleep Powder","Stun Spore","Thunder Wave","Mean Look","Foresight","Odor Sleuth"};
         public static readonly string[] Balls={"Poke Ball","Great Ball","Ultra Ball","Dusk Ball","Net Ball","Nest Ball","Repeat Ball","Timer Ball","Quick Ball","Premier Ball","Luxury Ball","Dive Ball","Heal Ball","Master Ball"};
@@ -28,12 +28,12 @@ namespace MovementPrototype {
             if(!swipe || uses>20)throw new ArgumentException("Include False Swipe; use at most 20 move turns per target.");
         }
         public CatchConfig Copy() {
-            var copy=new CatchConfig {Catcher=Catcher,Ball=Ball,ExpectedLead=ExpectedLead,ProtectedTargets=ProtectedTargets,PartySlot=PartySlot,MaximumBalls=MaximumBalls,Resume=Resume,Moves=new List<CatchMove>()};
+            var copy=new CatchConfig {Catcher=Catcher,Ball=Ball,ExpectedLead=ExpectedLead,ProtectedTargets=ProtectedTargets,PartySlot=PartySlot,MaximumBalls=MaximumBalls,Resume=Resume,AssumeCatcherActive=AssumeCatcherActive,Moves=new List<CatchMove>()};
             foreach(var move in Moves)copy.Moves.Add(new CatchMove {Name=move.Name,Slot=move.Slot,Uses=move.Uses});return copy;
         }
     }
     public enum CatchView {Unknown,Commands,Moves,Party,Bag,BallList,Busy,Success,World}
-    public enum CatchActionKind {OpenParty,ChooseCatcher,OpenFight,ChooseMove,OpenBag,OpenBalls,UseBall,CloseSummary}
+    public enum CatchActionKind {OpenParty,ChooseCatcher,OpenFight,ChooseMove,OpenBag,OpenBalls,ScrollItemListToTop,UseBall,CloseSummary}
     public sealed class CatchControl {
         public string Name;public Point Point;public int Slot,Remaining=-1;
         public bool ListedBattleItem;
@@ -43,7 +43,7 @@ namespace MovementPrototype {
         public long Id;
         public double CapturedAt;
         public CatchView View;
-        public bool Wild,Ready,Success,Failure,WorldStable,RareEncounter,PartyRosterConfirmed,ConfiguredPartySlotMatches;
+        public bool Wild,Ready,Success,Failure,WorldStable,RareEncounter,PartyRosterConfirmed,ConfiguredPartySlotMatches,ItemMenuVisible;
         public RareEncounterPrompt RarePrompt;
         public string Opponent,ActivePokemon,LeadPokemon,Message="",MessageKey="",FailureReason;
         public Dictionary<CatchActionKind,CatchControl> Controls=new Dictionary<CatchActionKind,CatchControl>();
@@ -61,11 +61,12 @@ namespace MovementPrototype {
     public sealed class CatchFlow {
         public const double MaximumFrameAge=2.5;
         CatchConfig config;
-        string species,oldMessage="";
+        string species,oldMessage="",activeCandidate;
         int step,repeat,menuRequests,knownBallStock=-1;
+        int activeCandidateCount;
         int unsentActionRetries;
-        double began,pendingAt,unclearAt=-1,progressAt,resultWorldAt=-1;
-        bool sawBusy,successSeen,actionMessageSeen;
+        double began,pendingAt,unclearAt=-1,progressAt,resultWorldAt=-1,activeUnknownAt=-1,itemListResetAt=-1;
+        bool sawBusy,successSeen,actionMessageSeen,activeMismatchConfirmed,itemListResetAttempted;
         long lastFrame=-1;
         CatchActionKind? pendingMenu;
         public CatchPhase Phase {get;private set;}
@@ -76,12 +77,14 @@ namespace MovementPrototype {
         public bool Resume {get{return config!=null && config.Resume;}}
         public bool Active {get{return Phase!=CatchPhase.Idle && Phase!=CatchPhase.Complete && Phase!=CatchPhase.Stopped;}}
         public bool WaitingAnimation {get{return Phase==CatchPhase.WaitMove || Phase==CatchPhase.WaitBall;}}
-        public void Reset() {Epoch++;Phase=CatchPhase.Idle;Status="Auto-catch idle";config=null;species=null;step=repeat=BallsUsed=menuRequests=unsentActionRetries=0;knownBallStock=-1;successSeen=sawBusy=actionMessageSeen=false;lastFrame=-1;pendingMenu=null;unclearAt=resultWorldAt=-1;}
+        public bool WaitingForBagMenu {get{return Phase==CatchPhase.SelectBall && (pendingMenu==CatchActionKind.OpenBag || pendingMenu==CatchActionKind.ScrollItemListToTop);}}
+        public void Reset() {Epoch++;Phase=CatchPhase.Idle;Status="Auto-catch idle";config=null;species=null;activeCandidate=null;step=repeat=BallsUsed=menuRequests=unsentActionRetries=activeCandidateCount=0;knownBallStock=-1;successSeen=sawBusy=actionMessageSeen=activeMismatchConfirmed=itemListResetAttempted=false;lastFrame=-1;pendingMenu=null;unclearAt=resultWorldAt=activeUnknownAt=itemListResetAt=-1;}
         public void Start(CatchConfig settings,string target,int confirmations,double now,bool rareEncounter=false) {
             settings.Validate();
             if(confirmations<(rareEncounter ? 1 : 2) || String.IsNullOrEmpty(target))
                 throw new InvalidOperationException("Fresh exact target recognition is required.");
-            Reset();config=settings.Copy();species=target;began=progressAt=now;Phase=CatchPhase.SelectCatcher;Status="Target confirmed — selecting catcher";
+            Reset();config=settings.Copy();species=target;began=progressAt=now;Phase=config.AssumeCatcherActive ? CatchPhase.PrepareMove : CatchPhase.SelectCatcher;
+            Status=config.AssumeCatcherActive ? "Target confirmed — using configured active catcher" : "Target confirmed — selecting catcher";
         }
         public void WaitForNotice(double now) {
             progressAt=now;
@@ -110,7 +113,7 @@ namespace MovementPrototype {
             if(kind!=CatchActionKind.CloseSummary)progressAt=now;
             return new CatchAction {Kind=kind,Point=control.Point,FrameId=frame.Id,Epoch=Epoch,Label=control.Name};
         }
-        bool SameName(string a,string b) {return !String.IsNullOrEmpty(a) && EncounterRecognition.Normalize(a)==EncounterRecognition.Normalize(b);}
+        bool SameName(string a,string b) {return !String.IsNullOrWhiteSpace(a) && !String.IsNullOrWhiteSpace(b) && EncounterRecognition.Normalize(a)==EncounterRecognition.Normalize(b);}
         bool OwnActionMessage(CatchFrame frame,string move) {
             return frame.MessageKey!=oldMessage && Regex.IsMatch(frame.Message ?? "",@"\b"+Regex.Escape(config.Catcher)+@"\b.*\bused\s+"+Regex.Escape(move)+@"\b",RegexOptions.IgnoreCase);
         }
@@ -156,28 +159,46 @@ namespace MovementPrototype {
                 } else {if(now-pendingAt>actionWait)Cancel("Stopped — catching action was not acknowledged");return null;}
             }
             if(pendingMenu.HasValue) {
-                bool changed=(pendingMenu==CatchActionKind.OpenParty && frame.View==CatchView.Party) || (pendingMenu==CatchActionKind.OpenFight && frame.View==CatchView.Moves) || (pendingMenu==CatchActionKind.OpenBag && (frame.View==CatchView.Bag || frame.View==CatchView.BallList)) || (pendingMenu==CatchActionKind.OpenBalls && frame.View==CatchView.BallList) || (pendingMenu==CatchActionKind.ChooseCatcher && SameName(frame.ActivePokemon,config.Catcher));
-                if(changed) {pendingMenu=null;progressAt=now;}
-                else {if(now-pendingAt>4)Cancel("Stopped — catching menu did not change as expected");return null;}
+                bool changed=(pendingMenu==CatchActionKind.OpenParty && frame.View==CatchView.Party) || (pendingMenu==CatchActionKind.OpenFight && frame.View==CatchView.Moves) || (pendingMenu==CatchActionKind.OpenBag && (frame.View==CatchView.Bag || frame.View==CatchView.BallList)) || (pendingMenu==CatchActionKind.OpenBalls && frame.View==CatchView.BallList) || (pendingMenu==CatchActionKind.ScrollItemListToTop && (frame.ItemMenuVisible || frame.View==CatchView.BallList)) || (pendingMenu==CatchActionKind.ChooseCatcher && SameName(frame.ActivePokemon,config.Catcher));
+                if(changed) {if(pendingMenu==CatchActionKind.ScrollItemListToTop)itemListResetAt=now;pendingMenu=null;progressAt=now;}
+                else {if(now-pendingAt>4)Cancel(pendingMenu==CatchActionKind.OpenBag ? "Stopped — Items opened, but the configured ball could not be read; check the visible item list" : "Stopped — catching menu did not change as expected");return null;}
             }
             if(now-progressAt>10) {Cancel("Stopped — catching controls could not be verified");return null;}
             if(Phase==CatchPhase.SelectCatcher) {
-                if(SameName(frame.ActivePokemon,config.Catcher)) {Phase=CatchPhase.PrepareMove;Status="Catcher confirmed — preparing target";}
-                else if(frame.View==CatchView.Commands && frame.Ready)return Request(CatchActionKind.OpenParty,frame.Control(CatchActionKind.OpenParty),frame,now);
-                else if(frame.View==CatchView.Party) {
+                if(SameName(frame.ActivePokemon,config.Catcher)) {
+                    activeCandidate=null;activeCandidateCount=0;activeMismatchConfirmed=false;activeUnknownAt=-1;
+                    Phase=CatchPhase.PrepareMove;Status="Catcher confirmed — preparing target";
+                } else {
+                    if(!String.IsNullOrWhiteSpace(frame.ActivePokemon)) {
+                        if(SameName(frame.ActivePokemon,activeCandidate))activeCandidateCount++;
+                        else {activeCandidate=frame.ActivePokemon;activeCandidateCount=1;}
+                        activeUnknownAt=-1;
+                        activeMismatchConfirmed=activeCandidateCount>=2;
+                    } else if(!activeMismatchConfirmed) {
+                        if(activeUnknownAt<0) {activeUnknownAt=now;Status="Checking active Pokémon before any switch";}
+                        if(now-activeUnknownAt>2.5)Cancel("Stopped — active Pokémon name could not be read; catch paused");
+                        return null;
+                    }
+                    if(!activeMismatchConfirmed)return null;
+                    if(frame.View==CatchView.Commands && frame.Ready)return Request(CatchActionKind.OpenParty,frame.Control(CatchActionKind.OpenParty),frame,now);
+                    if(frame.View==CatchView.Party) {
                     if(frame.PartyRosterConfirmed && !frame.ConfiguredPartySlotMatches) {
                         Cancel("Stopped — configured catcher was not found in party slot "+config.PartySlot+"; check Catch settings");return null;
                     }
                     var catcher=frame.Control(CatchActionKind.ChooseCatcher);
                     if(catcher!=null && SameName(catcher.Name,config.Catcher) && catcher.Slot==config.PartySlot)return Request(CatchActionKind.ChooseCatcher,catcher,frame,now);
                     return null;
-                } else return null;
+                    }
+                    return null;
+                }
             }
             if(Phase==CatchPhase.PrepareMove) {
                 // Animation or a shaded menu can temporarily hide the active nameplate.
                 // Wait for it to return before opening Fight or selecting a move.
-                if(String.IsNullOrEmpty(frame.ActivePokemon))return null;
-                if(!SameName(frame.ActivePokemon,config.Catcher)) {Cancel("Stopped — active catcher changed");return null;}
+                if(!config.AssumeCatcherActive) {
+                    if(String.IsNullOrEmpty(frame.ActivePokemon))return null;
+                    if(!SameName(frame.ActivePokemon,config.Catcher)) {Cancel("Stopped — active catcher changed");return null;}
+                }
                 if((frame.View==CatchView.Commands || frame.View==CatchView.Party || frame.View==CatchView.BallList || frame.View==CatchView.Bag) && frame.Ready)return Request(CatchActionKind.OpenFight,frame.Control(CatchActionKind.OpenFight),frame,now);
                 if(frame.View==CatchView.Moves) {
                     var move=frame.Control(CatchActionKind.ChooseMove);var wanted=config.Moves[step];
@@ -190,6 +211,17 @@ namespace MovementPrototype {
             if(Phase==CatchPhase.SelectBall) {
                 if(BallsUsed>=config.MaximumBalls) {Cancel("Stopped — configured ball limit reached; target left for manual handling");return null;}
                 if((frame.View==CatchView.Commands || frame.View==CatchView.Moves || frame.View==CatchView.Party) && frame.Ready)return Request(CatchActionKind.OpenBag,frame.Control(CatchActionKind.OpenBag),frame,now);
+                if(frame.View==CatchView.Bag && frame.ItemMenuVisible) {
+                    if(!itemListResetAttempted && frame.Control(CatchActionKind.ScrollItemListToTop)!=null) {
+                        itemListResetAttempted=true;
+                        return Request(CatchActionKind.ScrollItemListToTop,frame.Control(CatchActionKind.ScrollItemListToTop),frame,now);
+                    }
+                    if(itemListResetAttempted) {
+                        if(itemListResetAt<0 || now-itemListResetAt<1.5)return null;
+                        Cancel("Stopped — configured ball is not visible after resetting the item list; check the battle inventory");return null;
+                    }
+                    return null;
+                }
                 if(frame.View==CatchView.Bag)return Request(CatchActionKind.OpenBalls,frame.Control(CatchActionKind.OpenBalls),frame,now);
                 if(frame.View==CatchView.BallList) {
                     var ball=frame.Control(CatchActionKind.UseBall);

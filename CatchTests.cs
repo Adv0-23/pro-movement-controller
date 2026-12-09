@@ -122,7 +122,28 @@ namespace MovementPrototype {
                     "observed compact battle OCR aliases still require the complete aligned four-command grid and ready pixels");
             }
             result.Add("PASS: compact battle OCR aliases still require all four aligned controls plus ready pixels; legacy settings load without the removed checkbox");
-            var mismatchScenario=new Scenario();var mismatch=mismatchScenario.Frame(CatchView.Party);mismatch.ActivePokemon="Haunter";mismatch.PartyRosterConfirmed=true;mismatch.ConfiguredPartySlotMatches=false;
+            using(var image=new Bitmap(640,480))using(var g=Graphics.FromImage(image)) {
+                g.Clear(Color.Black);g.FillRectangle(Brushes.Gray,580,319,32,26);g.FillRectangle(Brushes.Gray,504,319,32,26);
+                var row=new CatchTextRow {Text="Fight Items R bn"};
+                row.Words.Add(new ButtonWord("Fight",500,240,40,20));row.Words.Add(new ButtonWord("Items",500,340,40,20));row.Words.Add(new ButtonWord("R bn",580,340,32,20));
+                var menu=new CatchTextRegion {Text=row.Text,Rows=new List<CatchTextRow> {row}};
+                var chrome=new ChromeReading {Kind=ChromeKind.Battle,BattleBox=new Rectangle(0,0,640,371)};
+                var area=BattleRegions.Menu(chrome,image.Size);
+                var frame=new CatchFrame {Wild=true,View=CatchView.Unknown};
+                CatchVision.AddNavigation(frame,menu,image,area);
+                Check(frame.View==CatchView.Unknown && frame.Control(CatchActionKind.OpenFight)==null,
+                    "missing Pokémon label cannot infer the command grid unless the profile says the catcher is already active");
+                frame=new CatchFrame {Wild=true,View=CatchView.Unknown};
+                CatchVision.AddNavigation(frame,menu,image,area,true);
+                Check(frame.View==CatchView.Commands && frame.Ready && frame.Control(CatchActionKind.OpenFight)!=null &&
+                    frame.Control(CatchActionKind.OpenBag)!=null && frame.Control(CatchActionKind.OpenParty)==null,
+                    "active-catcher profile infers only the missing top-right command from aligned Fight/Items/Run and ready pixels; "+
+                    CatchVision.Describe(frame)+"; "+frame.ReadDetail);
+            }
+            result.Add("PASS: active-catcher mode recovers a missing Pokémon caption only from the aligned three-button grid and ready pixels; party input remains unavailable");
+            var mismatchScenario=new Scenario();var mismatch=mismatchScenario.Frame(CatchView.Commands);mismatch.ActivePokemon="Haunter";mismatchScenario.Observe(mismatch);
+            mismatch=mismatchScenario.Frame(CatchView.Commands);mismatch.ActivePokemon="Haunter";mismatchScenario.Observe(mismatch);
+            mismatch=mismatchScenario.Frame(CatchView.Party);mismatch.ActivePokemon="Haunter";mismatch.PartyRosterConfirmed=true;mismatch.ConfiguredPartySlotMatches=false;
             mismatchScenario.Observe(mismatch);Check(mismatchScenario.Flow.Phase==CatchPhase.Stopped && mismatchScenario.Flow.Status.Contains("party slot 2"),
                 "a confirmed party slot that does not contain the configured catcher stops with a settings error");
             result.Add("PASS: confirmed party-slot mismatch stops with a specific catcher-settings message");
@@ -139,10 +160,14 @@ namespace MovementPrototype {
                     "live rn-to-m OCR confusion resolves on the active catcher caption");
                 s=new Scenario(cfg);var party=s.Frame(CatchView.Party);party.ActivePokemon=frame.ActivePokemon;party.Ready=true;
                 Check(s.Observe(party).Kind==CatchActionKind.OpenFight,"already-active slot-two catcher skips switching from the open party menu");
-                using(var graphics=Graphics.FromImage(image))graphics.FillRectangle(Brushes.Lime,580,500,110,3);
-                var caption=BattleRegions.OwnNameplate(image,new Rectangle(540,410,220,140));
-                Check(caption.HasValue && caption.Value.Contains(585,485) && caption.Value.Bottom<=501,
-                    "active catcher fallback reads directly above the HP bar");
+                var activeArea=new Rectangle(540,410,220,140);
+                foreach(Color hp in new Color[] {Color.Lime,Color.Gold,Color.Red}) {
+                    using(var brush=new SolidBrush(hp))using(var graphics=Graphics.FromImage(image))graphics.FillRectangle(brush,580,500,110,3);
+                    var caption=BattleRegions.OwnNameplate(image,activeArea);
+                    Check(caption.HasValue && caption.Value.Contains(585,485) && caption.Value.Bottom<=501,
+                        "active catcher fallback reads the full nameplate above green, yellow or red HP");
+                    using(var graphics=Graphics.FromImage(image))graphics.FillRectangle(Brushes.Black,580,500,110,3);
+                }
             }
             s=new Scenario();s.Prepare();s.Throw();var previewFrame=s.Frame(CatchView.Success);
             previewFrame=CatchVision.Preview(Text("Mimikyu Lv2 PREVIEW X"),"mimikyu",previewFrame.Id,s.Now);
@@ -193,7 +218,7 @@ namespace MovementPrototype {
             var backOutside=s.Frame(CatchView.World);backOutside.Wild=false;backOutside.WorldStable=true;s.Observe(backOutside);
             Check(s.Flow.Phase==CatchPhase.Complete && s.Flow.Resume && s.Flow.BallsUsed==2,
                 "Mimikyu recipe must handle a breakout, confirm the retry and resume");
-            s=new Scenario();f=s.Frame();f.ActivePokemon="Ralts";Check(s.Observe(f).Kind==CatchActionKind.OpenParty,"switch to configured catcher first");f=s.Frame(CatchView.Party);f.ActivePokemon="Ralts";f.Control(CatchActionKind.ChooseCatcher).Slot=1;Check(s.Observe(f)==null,"same name in wrong party slot is rejected");f=s.Frame(CatchView.Party);f.ActivePokemon="Ralts";Check(s.Observe(f).Kind==CatchActionKind.ChooseCatcher,"matching party name and slot");
+            s=new Scenario();f=s.Frame();f.ActivePokemon="Ralts";Check(s.Observe(f)==null,"one different active-name reading cannot open the party");f=s.Frame();f.ActivePokemon="Ralts";Check(s.Observe(f).Kind==CatchActionKind.OpenParty,"two stable different-name readings permit party selection");f=s.Frame(CatchView.Party);f.ActivePokemon="Ralts";f.Control(CatchActionKind.ChooseCatcher).Slot=1;Check(s.Observe(f)==null,"same name in wrong party slot is rejected");f=s.Frame(CatchView.Party);f.ActivePokemon="Ralts";Check(s.Observe(f).Kind==CatchActionKind.ChooseCatcher,"matching party name and slot");
             result.Add("PASS: ordered preparation and repeated False Swipe turns are acknowledged individually; catcher selection requires matching name and party slot");
             s=new Scenario();s.Step(CatchView.Commands,CatchActionKind.OpenFight);f=s.Frame();s.Now+=5;f.CapturedAt=s.Now;s.Observe(f);Check(!s.Flow.Active,"ignored menu navigation is time bounded");
             s=new Scenario();s.Step(CatchView.Commands,CatchActionKind.OpenFight);s.Step(CatchView.Moves,CatchActionKind.ChooseMove);f=s.Frame();s.Now+=19;f.CapturedAt=s.Now;s.Observe(f);Check(!s.Flow.Active,"unacknowledged move cannot be repeated");
@@ -211,6 +236,16 @@ namespace MovementPrototype {
             s.Step(CatchView.Unknown);
             s.Step(CatchView.Commands,CatchActionKind.OpenBag);
             result.Add("PASS: transient missing catcher waits for a fresh caption; move acknowledgement survives a blank frame and advances when commands return");
+            var activeConfig=Config();activeConfig.AssumeCatcherActive=true;s=new Scenario(activeConfig);
+            f=s.Frame(CatchView.Moves);f.ActivePokemon=null;
+            var directMove=s.Observe(f);
+            Check(directMove!=null && directMove.Kind==CatchActionKind.ChooseMove && s.Flow.Phase==CatchPhase.WaitMove,
+                "explicit already-active catcher setting skips name OCR and party selection but still verifies move, slot and PP");
+            activeConfig=Config();activeConfig.AssumeCatcherActive=true;
+            var activePath=Path.Combine(Path.GetTempPath(),"movement-catch-active-"+Guid.NewGuid().ToString("N")+".json");
+            try {CatchSettingsFile.Save(activePath,activeConfig);Check(CatchSettingsFile.Load(activePath).AssumeCatcherActive,"already-active setting persists in the catch profile");}
+            finally {if(File.Exists(activePath))File.Delete(activePath);}
+            result.Add("PASS: already-active catcher profile bypasses only name/party checks and persists its explicit setting");
             s=new Scenario();
             s.Step(CatchView.Commands,CatchActionKind.OpenFight);
             var unsentMove=s.Step(CatchView.Moves,CatchActionKind.ChooseMove);
@@ -239,6 +274,25 @@ namespace MovementPrototype {
             var stockCrop=CatchVision.StockArea(compactBag,"Poke Ball",new Size(1000,800),true);
             Check(stockCrop.HasValue && stockCrop.Value.Top<=220 && stockCrop.Value.Bottom>231 && stockCrop.Value.Bottom<compactBag.Rows[2].Bounds.Top,"compact count retry includes the count but excludes the next item");
             Check(parsed.Control(CatchActionKind.UseBall).Remaining<0,"an unaligned number cannot be ball stock");
+            var itemChrome=new ChromeReading {Kind=ChromeKind.Battle,BattleBox=new Rectangle(0,0,640,371)};
+            var itemMenu=new CatchTextRegion {Text="Choose Item",Rows=new List<CatchTextRow> {new CatchTextRow {Text="Choose Item",Bounds=new RectangleF(505,266,90,18)}}};
+            var compactListArea=CatchVision.CompactItemList(itemMenu,itemChrome,new Size(640,480));
+            Check(compactListArea.HasValue && compactListArea.Value.Left<480 && compactListArea.Value.Bottom>260,
+                "compact item list crop keeps the left edge of the ball label column");
+            var itemPanelArea=CatchVision.CompactItemPanel(itemChrome,new Size(640,480));
+            Check(itemPanelArea.HasValue && itemPanelArea.Value.Contains(480,250),"compact item panel crop includes the overlaid list and its title");
+            var noSpacePanel=new CatchTextRegion {Text="Choose Item\nPokeball\n158",Rows=new List<CatchTextRow> {
+                new CatchTextRow {Text="Choose Item",Bounds=new RectangleF(500,260,100,18)},
+                new CatchTextRow {Text="Pokeball",Bounds=new RectangleF(480,100,100,18)},
+                new CatchTextRow {Text="158",Bounds=new RectangleF(480,123,30,16)}}};
+            var noSpaceBall=CatchVision.CompactPanelBall(noSpacePanel,"Poke Ball");
+            Check(noSpaceBall!=null && noSpaceBall.Name=="Poke Ball" && noSpaceBall.Remaining==158,
+                "compact item panel matches Pokeball without a space and its aligned stock");
+            var itemRows=CatchVision.CompactItemRows(noSpacePanel,itemChrome,new Size(640,480));
+            var rowOnly=new CatchTextRegion {Text="Pokeball",Rows=new List<CatchTextRow> {new CatchTextRow {Text="Pokeball",Bounds=new RectangleF(480,90,100,18)}}};
+            var rowBall=CatchVision.CompactPanelBall(noSpacePanel,rowOnly,"Poke Ball");
+            Check(itemRows.Count>=4 && itemRows[0].Contains(480,50) && rowBall!=null && rowBall.Name=="Poke Ball",
+                "focused compact-menu row read matches the space-free ball name after confirming the panel title");
             s=new Scenario();f=s.Frame(CatchView.BallList);f.Ready=true;Check(s.Observe(f).Kind==CatchActionKind.OpenFight,"starting with Items open still prepares configured moves first");
             s=new Scenario();s.Prepare();f=s.Frame(CatchView.BallList);f.Control(CatchActionKind.UseBall).Remaining=-1;
             Check(s.Observe(f)==null && s.Flow.Active && s.Flow.BallsUsed==0,"unreadable stock remains paused for fresh evidence");

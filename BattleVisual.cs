@@ -207,27 +207,35 @@ namespace MovementPrototype {
             if(!chrome.BattleBox.HasValue)return new Rectangle((int)(image.Width*.40),(int)(image.Height*.45),(int)(image.Width*.33),(int)(image.Height*.34));
             var b=chrome.BattleBox.Value;return Clip(new Rectangle(b.Left+(int)(b.Width*.42),b.Top+(int)(b.Width*.33),(int)(b.Width*.31),(int)(b.Width*.20)),image);
         }
-        static bool HealthGreen(Color pixel) {
-            return pixel.G>=135 && pixel.G-pixel.R>=95 && pixel.G-pixel.B>=95;
+        static bool HealthFill(Color pixel) {
+            int high=Math.Max(pixel.R,Math.Max(pixel.G,pixel.B));
+            if(high<90 || high-Math.Min(pixel.R,Math.Min(pixel.G,pixel.B))<42)return false;
+            bool green=pixel.G>=pixel.R+24 && pixel.G>=pixel.B+24;
+            bool yellow=pixel.R>=105 && pixel.G>=105 && pixel.B+32<pixel.G && Math.Abs(pixel.R-pixel.G)<=72;
+            bool red=pixel.R>=115 && pixel.R>=pixel.G+35 && pixel.R>=pixel.B+35;
+            return green || yellow || red;
         }
         public static Rectangle? OwnNameplate(Bitmap image,Rectangle area,bool fromRight=false) {
-            // The green HP bar provides a stable anchor even on bright battle scenery.
-            int minimumRun=Math.Max(18,area.Width/5);
-            for(int y=area.Bottom-2;y>=area.Top+12;y--) {
+            // The HP fill anchors the name row. PRO changes its fill from green
+            // to yellow/red as HP falls, and compact clients can make the bar
+            // shorter than the old one-fifth-width threshold.
+            int minimumRun=Math.Max(10,area.Width/14);
+            for(int y=area.Bottom-2;y>=area.Top+4;y--) {
                 int run=0;
                 for(int x=area.Left;x<=area.Right;x++) {
                     var pixel=x<area.Right ? image.GetPixel(x,y) : Color.Black;
-                    if(HealthGreen(pixel)) {run++;continue;}
+                    if(HealthFill(pixel)) {run++;continue;}
                     int left=x-run;
                     bool longEnough=run>=minimumRun;
                     run=0;
                     if(!longEnough)continue;
-                    // PRO's green fill can start farther right as HP drops.
-                    // The far edge still anchors the full nameplate width.
-                    if(fromRight)left=x-(int)Math.Round(area.Width*.68);
-                    if(left<area.Left+area.Width/10 || left>area.Right-area.Width/4)continue;
-                    int height=Math.Max(15,(int)(area.Width*.12));
-                    return Clip(Rectangle.FromLTRB(left-4,y-height,left+Math.Max(72,area.Width/3),y-1),image.Size);
+                    // Keep the complete status-panel width: anchoring the crop
+                    // at the start/end of the HP fill can cut off the name when
+                    // the bar is full, nearly empty, or offset in a compact UI.
+                    if(left>area.Right-area.Width/4)continue;
+                    int height=Math.Max(24,(int)(area.Width*.24));
+                    int top=Math.Max(area.Top,y-height);
+                    return Clip(Rectangle.FromLTRB(area.Left-4,top,area.Right+2,y-1),image.Size);
                 }
             }
             return null;

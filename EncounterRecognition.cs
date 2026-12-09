@@ -312,7 +312,7 @@ namespace MovementPrototype {
             foreach(var key in counts.Keys)if(counts.Count==1)return key;
             return -1;
         }
-        public static async Task<CatchFrame> ReadCatch(Bitmap image,ChromeReading chrome,CatchConfig config,string species,string move,int slot,long id,double at,bool partyNeeded=true,bool selectingBall=false,Rectangle? verifiedCaption=null,Rectangle? verifiedOwn=null,bool waitingForBall=false) {
+        public static async Task<CatchFrame> ReadCatch(Bitmap image,ChromeReading chrome,CatchConfig config,string species,string move,int slot,long id,double at,bool partyNeeded=true,bool selectingBall=false,Rectangle? verifiedCaption=null,Rectangle? verifiedOwn=null,bool waitingForBall=false,bool skipOwnName=false,bool expectingItemMenu=false) {
             if(chrome.Kind==ChromeKind.Clear && !chrome.BattleBox.HasValue) {
                 var area=new Rectangle((int)(image.Width*.60),(int)(image.Height*.32),(int)(image.Width*.35),(int)(image.Height*.19));
                 var preview=await ReadCatchRegion(image,area);var world=CatchVision.Preview(preview,species,id,at);world.ReadDetail=preview.Text;
@@ -328,9 +328,10 @@ namespace MovementPrototype {
             var bagArea=new Rectangle((int)(image.Width*.20),(int)(image.Height*.18),(int)(image.Width*.58),(int)(image.Height*.48));
             var ownArea=BattleRegions.Own(chrome,image.Size);
             var logArea=BattleRegions.Log(chrome,image.Size);
+            string ownScan=skipOwnName ? "skipped — configured catcher is already active" : "area="+ownArea;
             var leadArea=new Rectangle(0,0,(int)(image.Width*.15),(int)(image.Height*.53));
             var empty=Task.FromResult(new CatchTextRegion());
-            bool readOwn=!selectingBall && !waitingForBall;
+            bool readOwn=!skipOwnName && !selectingBall && !waitingForBall;
             var regions=await Task.WhenAll(
                 verifiedCaption.HasValue
                     ? Task.FromResult(new CatchTextRegion {Text="VS. Wild "+species})
@@ -377,20 +378,20 @@ namespace MovementPrototype {
             }
             if(readOwn && !verifiedOwn.HasValue && !String.IsNullOrWhiteSpace(config.Catcher) && CatchVision.OwnCaption(regions[2],config.Catcher,image.Size).IsEmpty) {
                 var caption=BattleRegions.OwnNameplate(image,ownArea);
+                ownScan+=";hpAnchor="+(caption.HasValue ? caption.Value.ToString() : "none");
+                // Read the complete status panel above its HP fill. Cropping
+                // from the fill's left/right edge can trim the Pokémon name,
+                // especially when the bar is full or the client is compact.
                 var fallback=await ReadCatchRegion(image,caption ?? ownArea);
                 if(CatchVision.OwnCaption(fallback,config.Catcher,image.Size).IsEmpty) {
-                    var fromRight=BattleRegions.OwnNameplate(image,ownArea,true);
-                    if(fromRight.HasValue && fromRight!=caption) {
-                        var anchored=await ReadCatchRegion(image,fromRight.Value);
-                        if(!CatchVision.OwnCaption(anchored,config.Catcher,image.Size).IsEmpty)fallback=anchored;
-                    }
+                    var pixel=await ReadCatchRegion(image,caption ?? ownArea,false,true);
+                    if(!String.IsNullOrWhiteSpace(pixel.Text))fallback=pixel;
                 }
-                if(CatchVision.OwnCaption(fallback,config.Catcher,image.Size).IsEmpty && caption.HasValue)
-                    fallback=await ReadCatchRegion(image,caption.Value,false,true);
-                if(CatchVision.OwnCaption(fallback,config.Catcher,image.Size).IsEmpty)
-                    fallback=await ReadCatchRegion(image,caption ?? ownArea,true);
-                if(CatchVision.OwnCaption(fallback,config.Catcher,image.Size).IsEmpty && caption.HasValue)
-                    fallback=await ReadCatchRegion(image,ownArea,true);
+                if(CatchVision.OwnCaption(fallback,config.Catcher,image.Size).IsEmpty) {
+                    var contrast=await ReadCatchRegion(image,ownArea,true);
+                    if(!String.IsNullOrWhiteSpace(contrast.Text))fallback=contrast;
+                }
+                ownScan+=";ocr="+(String.IsNullOrWhiteSpace(fallback.Text) ? "<blank>" : fallback.Text.Replace('\n',' '));
                 regions[2].Text+="\n"+fallback.Text;
                 regions[2].Rows.AddRange(fallback.Rows);
             }
@@ -399,13 +400,14 @@ namespace MovementPrototype {
                 frame.View==CatchView.Moves && !String.IsNullOrEmpty(move) && frame.Control(CatchActionKind.ChooseMove)==null)) {
                 var sharpMenu=await ReadCatchRegion(image,menuArea,pixelScale:true);
                 var alternate=CatchVision.Parse(regions[0],sharpMenu,regions[2],regions[3],regions[4],chrome,image,config,species,move,slot,id,at,regions[5]);
-                CatchVision.AddNavigation(alternate,sharpMenu,image,menuArea);
+                CatchVision.AddNavigation(alternate,sharpMenu,image,menuArea,config.AssumeCatcherActive);
                 if(frame.View==CatchView.Unknown && alternate.View!=CatchView.Unknown ||
                     alternate.View==CatchView.Moves && alternate.Control(CatchActionKind.ChooseMove)!=null) {
                     frame=alternate;
                     regions[1]=sharpMenu;
                 }
             }
+            string itemRetry="";
             if(frame.Wild && !frame.Failure && frame.Control(CatchActionKind.UseBall)==null) {
                 var list=CatchVision.CompactItemList(regions[1],chrome,image.Size);
                 if(list.HasValue && list.Value.Width>0 && list.Value.Height>0) {
@@ -418,6 +420,48 @@ namespace MovementPrototype {
                     if(ball!=null) {
                         frame.View=CatchView.BallList;
                         frame.Controls[CatchActionKind.UseBall]=ball;
+                    }
+                    itemRetry+=" [Compact item list] "+items.Text.Replace('\n',' ');
+                }
+            }
+            // Once Items was clicked, the compact client overlays a narrow
+            // right-side list over the still-visible battle buttons. Read that
+            // panel directly: the full menu OCR can otherwise classify the
+            // background command grid and never expose the ball row.
+            if(expectingItemMenu && frame.Wild && !frame.Failure && frame.Control(CatchActionKind.UseBall)==null) {
+                var panelArea=CatchVision.CompactItemPanel(chrome,image.Size);
+                if(panelArea.HasValue && panelArea.Value.Width>0 && panelArea.Value.Height>0) {
+                    var panel=await ReadCatchRegion(image,panelArea.Value,pixelScale:true);
+                    var ball=CatchVision.CompactPanelBall(panel,config.Ball);
+                    if(ball==null) {
+                        var retry=await ReadCatchRegion(image,panelArea.Value,scale:5);
+                        var retryBall=CatchVision.CompactPanelBall(retry,config.Ball);
+                        if(retryBall!=null) {panel=retry;ball=retryBall;}
+                        else if(CatchVision.CompactItemRows(retry,chrome,image.Size).Count>0)panel=retry;
+                    }
+                    string panelText=(panel.Text ?? "").Replace('\n',' ');
+                    if(panelText.Length>180)panelText=panelText.Substring(0,180);
+                    itemRetry+=" [Choose Item panel] "+panelText;
+                    if(ball==null) {
+                        var rows=CatchVision.CompactItemRows(panel,chrome,image.Size);
+                        for(int n=0;n<rows.Count;n++) {
+                            var itemRow=await ReadCatchRegion(image,rows[n],pixelScale:true,scale:10);
+                            var rowBall=CatchVision.CompactPanelBall(panel,itemRow,config.Ball);
+                            string rowText=(itemRow.Text ?? "").Replace('\n',' ');
+                            itemRetry+=" [item row "+(n+1)+"] "+rowText;
+                            if(rowBall!=null) {ball=rowBall;break;}
+                        }
+                    }
+                    if(ball!=null) {
+                        frame.View=CatchView.BallList;
+                        frame.Controls[CatchActionKind.UseBall]=ball;
+                    } else if(expectingItemMenu) {
+                        var scroll=CatchVision.CompactItemScroll(panel,chrome,image.Size);
+                        if(scroll!=null) {
+                            frame.View=CatchView.Bag;
+                            frame.ItemMenuVisible=true;
+                            frame.Controls[CatchActionKind.ScrollItemListToTop]=scroll;
+                        }
                     }
                 }
             }
@@ -453,11 +497,11 @@ namespace MovementPrototype {
                 }
             }
             if(verifiedOwn.HasValue && readOwn)frame.ActivePokemon=config.Catcher;
-            CatchVision.AddNavigation(frame,regions[1],image,menuArea);
+            CatchVision.AddNavigation(frame,regions[1],image,menuArea,config.AssumeCatcherActive);
             frame.HeaderSeal=verifiedCaption ?? CatchVision.WildCaption(regions[0],image.Size,headerArea);frame.OwnSeal=readOwn ? verifiedOwn ?? CatchVision.OwnCaption(regions[2],config.Catcher,image.Size) : Rectangle.Empty;
             if(frame.OwnSeal.IsEmpty && frame.ActivePokemon!=null)frame.OwnSeal=ownArea;
             var moveDetails=regions[1].Rows.FindAll(r=>Regex.IsMatch(r.Text.Trim(),@"^[0-9x× /'.,:]+$",RegexOptions.IgnoreCase));
-            frame.ReadDetail=String.Join(" | ",moveDetails.ConvertAll(r=>r.Text))+ppRetry+" [Active caption] "+regions[2].Text.Replace('\n',' ');
+            frame.ReadDetail=String.Join(" | ",moveDetails.ConvertAll(r=>r.Text))+ppRetry+itemRetry+" [Own scan] "+ownScan+" [Active caption] "+regions[2].Text.Replace('\n',' ');
             if(frame.View==CatchView.Unknown || frame.View==CatchView.Moves && frame.Control(CatchActionKind.ChooseMove)==null)
                 frame.ReadDetail+=" [Battle controls] "+regions[1].Text.Replace('\n',' ')+" [Battle box] "+chrome.BattleBox;
             foreach(var kind in frame.Controls.Keys)frame.InputSeals[kind]=CatchVision.InputSeal(image,frame,kind);
@@ -565,7 +609,7 @@ namespace MovementPrototype {
             foreach(string line in File.ReadAllLines(path)) if(line.Trim().Length>0) set.Add(Normalize(line));
             return set;
         }
-        public static string Normalize(string name) { return Regex.Replace(name.ToLowerInvariant(),"[^a-z0-9]",""); }
+        public static string Normalize(string name) { return Regex.Replace((name ?? "").ToLowerInvariant(),"[^a-z0-9]",""); }
         public static HashSet<string> Targets(string text) {
             var names=new HashSet<string>();
             foreach(string raw in text.Split(new char[] {',',';','\n'},StringSplitOptions.RemoveEmptyEntries)) {

@@ -15,7 +15,7 @@ namespace MovementPrototype {
         public string Text="";public List<CatchTextRow> Rows=new List<CatchTextRow>();
     }
     public static class CatchVision {
-        public static void AddNavigation(CatchFrame frame,CatchTextRegion menu,Bitmap image,Rectangle menuArea) {
+        public static void AddNavigation(CatchFrame frame,CatchTextRegion menu,Bitmap image,Rectangle menuArea,bool allowMissingPokemon=false) {
             if(!frame.Wild || frame.Success || frame.Failure)return;
             var fight=Unique(menu,"Fight");var pokemon=Unique(menu,"Pokemon") ?? Unique(menu,"Pokémon") ?? Unique(menu,"P kemon") ?? Unique(menu,"okemon");var items=Unique(menu,"Items");
             var run=Unique(menu,"Run");
@@ -23,7 +23,7 @@ namespace MovementPrototype {
                 items=items ?? Unique(menu,"Ite s") ?? Unique(menu,"tems") ?? Unique(menu,"Ite");
                 run=run ?? Unique(menu,"R bn");
             }
-            if(fight==null || pokemon==null || items==null)return;
+            if(fight==null || items==null)return;
             var f=Center(fight.Bounds);var i=Center(items.Bounds);
             Point r;
             if(run!=null)r=Center(run.Bounds);
@@ -32,17 +32,24 @@ namespace MovementPrototype {
                 if(!RunButtonMatch.FindControls(menu,menuArea,out inferred,out anchor))return;
                 r=inferred.Value;
             }
-            if(Math.Abs(f.X-i.X)>image.Width*.035 || i.Y-f.Y<image.Height*.025 ||
-                r.X-i.X<image.Width*.025 || Math.Abs(r.Y-i.Y)>image.Height*.025)return;
+            bool leftColumn=Math.Abs(f.X-i.X)<=image.Width*.035 && i.Y-f.Y>=image.Height*.025;
+            bool bottomRow=r.X-i.X>=image.Width*.025 && Math.Abs(r.Y-i.Y)<=image.Height*.025;
+            // Run is bottom-right while the missing Pokémon caption is
+            // top-right. Their columns must align; their rows intentionally do not.
+            bool inferredPokemon=pokemon==null && allowMissingPokemon && r.X-f.X>=image.Width*.08;
+            if(!leftColumn || !bottomRow || pokemon==null && !inferredPokemon ||
+                pokemon!=null && (pokemon.Bounds.IsEmpty || Center(pokemon.Bounds).X-f.X<image.Width*.20 || Math.Abs(Center(pokemon.Bounds).Y-f.Y)>Math.Max(12,image.Height*.025)))return;
             var state=BattleControlReady.Read(image,r,i);
             frame.Ready=state==ControlReady.Ready;
-            if(frame.View==CatchView.Unknown) {
+            if(frame.View==CatchView.Unknown || frame.View==CatchView.Busy) {
                 if(frame.Ready)frame.View=CatchView.Commands;
                 else if(state==ControlReady.Busy)frame.View=CatchView.Busy;
+                else frame.View=CatchView.Unknown;
             }
+            frame.ReadDetail=(frame.ReadDetail ?? "")+" [Command grid] fight="+f+"; items="+i+"; run="+r+"; pokemon="+(pokemon==null ? "inferred" : Center(pokemon.Bounds).ToString())+"; state="+state;
             if(frame.Ready) {
                 Put(frame,CatchActionKind.OpenFight,Control(fight,"Fight"));
-                Put(frame,CatchActionKind.OpenParty,Control(pokemon,"Pokemon"));
+                if(pokemon!=null)Put(frame,CatchActionKind.OpenParty,Control(pokemon,"Pokemon"));
                 Put(frame,CatchActionKind.OpenBag,Control(items,"Items"));
             }
         }
@@ -52,7 +59,7 @@ namespace MovementPrototype {
             var catcher=frame.OwnSeal.IsEmpty ? "" : VerifiedHeader.Signature(image,frame.OwnSeal);
             return VerifiedHeader.Signature(image,frame.HeaderSeal)+catcher+VerifiedHeader.Signature(image,area);
         }
-        static string Fold(string text) {return EncounterRecognition.Normalize((text ?? "").Replace('é','e').Replace('É','E'));}
+        static string Fold(string text) {return EncounterRecognition.Normalize((text ?? "").Replace('é','e').Replace('É','E').Replace('ö','o').Replace('Ö','O'));}
         static bool Has(string text,string name) {return !String.IsNullOrWhiteSpace(name) && Regex.IsMatch(text ?? "",@"(?<![A-Za-z])"+Regex.Escape(name)+@"(?![A-Za-z])",RegexOptions.IgnoreCase);}
         static CatchTextRow Unique(CatchTextRegion region,string label) {
             var found=new List<CatchTextRow>();
@@ -72,10 +79,10 @@ namespace MovementPrototype {
             string value=Fold(text),expected=Fold(label);
             if(value==expected)return true;
             // Windows OCR on the compact pixel menu sometimes prefixes Fight
-            // with a stray 4 and reads Run's U as i. Accept only these observed
-            // aliases; the complete four-button grid and ready-state pixels are
-            // still required before a command can be sent.
-            return expected=="fight" && value=="4fight" || expected=="run" && value=="rin";
+            // with a stray 4 and misreads Run's u as i or o with a diaeresis.
+            // Accept only these observed aliases; the button geometry and
+            // ready-state pixels are still required before any command is sent.
+            return expected=="fight" && value=="4fight" || expected=="run" && (value=="rin" || value=="ron");
         }
         static Point Center(RectangleF r) {return new Point((int)(r.Left+r.Width/2),(int)(r.Top+r.Height/2));}
         static int Quantity(string text,bool pp=false,bool bare=false) {
@@ -146,9 +153,51 @@ namespace MovementPrototype {
             if(size.Width>800 || !chrome.BattleBox.HasValue)return null;
             var box=chrome.BattleBox.Value;
             var title=Unique(menu,"Choose Item");
-            if(box.Width<size.Width*.92 || title==null || title.Bounds.Left<box.Left+box.Width*.73)return null;
+            if(box.Width<size.Width*.92 || title==null || title.Bounds.Left<box.Left+box.Width*.68)return null;
             return Rectangle.Intersect(new Rectangle(Point.Empty,size),Rectangle.FromLTRB(
-                box.Left+(int)(box.Width*.79),box.Top+(int)(box.Width*.055),box.Right-5,(int)title.Bounds.Top));
+                box.Left+(int)(box.Width*.70),box.Top+(int)(box.Width*.055),box.Right-5,(int)title.Bounds.Top));
+        }
+        public static Rectangle? CompactItemPanel(ChromeReading chrome,Size size) {
+            if(size.Width>800 || !chrome.BattleBox.HasValue)return null;
+            var box=chrome.BattleBox.Value;
+            if(box.Width<size.Width*.92)return null;
+            return Rectangle.Intersect(new Rectangle(Point.Empty,size),Rectangle.FromLTRB(
+                box.Left+(int)(box.Width*.68),box.Top+(int)(box.Width*.04),box.Right-5,
+                box.Top+(int)(box.Width*.48)));
+        }
+        public static List<Rectangle> CompactItemRows(CatchTextRegion panel,ChromeReading chrome,Size size) {
+            var result=new List<Rectangle>();
+            if(size.Width>800 || !chrome.BattleBox.HasValue || panel==null)return result;
+            var box=chrome.BattleBox.Value;
+            var title=Unique(panel,"Choose Item");
+            if(box.Width<size.Width*.92 || title==null)return result;
+            int top=box.Top+(int)(box.Width*.045);
+            int height=Math.Max(20,(int)(box.Width*.065));
+            int step=Math.Max(16,(int)(box.Width*.05));
+            int bottom=Math.Min((int)title.Bounds.Top,box.Top+(int)(box.Width*.43));
+            for(int y=top;y+height<=bottom;y+=step) {
+                var area=Rectangle.Intersect(new Rectangle(Point.Empty,size),Rectangle.FromLTRB(
+                    box.Left+(int)(box.Width*.68),y,box.Right-5,y+height));
+                if(area.Width>0 && area.Height>0)result.Add(area);
+            }
+            return result;
+        }
+        public static CatchControl CompactPanelBall(CatchTextRegion panel,string ball) {
+            if(Unique(panel,"Choose Item")==null)return null;
+            return CompactListedBall(panel,ball);
+        }
+        public static CatchControl CompactPanelBall(CatchTextRegion panel,CatchTextRegion itemRow,string ball) {
+            if(panel==null || itemRow==null || Unique(panel,"Choose Item")==null)return null;
+            return CompactListedBall(itemRow,ball);
+        }
+        public static CatchControl CompactItemScroll(CatchTextRegion panel,ChromeReading chrome,Size size) {
+            if(panel==null || Unique(panel,"Choose Item")==null)return null;
+            var area=CompactItemPanel(chrome,size);
+            if(!area.HasValue || area.Value.Width<=0 || area.Value.Height<=0 || CompactItemRows(panel,chrome,size).Count==0)return null;
+            var box=chrome.BattleBox.Value;
+            var point=new Point(box.Left+(int)(box.Width*.82),box.Top+(int)(box.Width*.22));
+            if(!area.Value.Contains(point))return null;
+            return new CatchControl {Name="Choose Item",Point=point,Bounds=area.Value};
         }
         public static CatchControl CompactListedBall(CatchTextRegion list,string ball) {
             var label=Unique(list,ball);
@@ -215,8 +264,12 @@ namespace MovementPrototype {
             if(Has(text,wanted))return true;string desired=Fold(wanted);if(desired.Length<5)return false;
             foreach(Match word in Regex.Matches(text ?? "",@"[A-Za-z]+")) {
                 string token=Fold(word.Value);if(NormalizedSpecies.Contains(token))continue;
-                string joined=token.Replace("rn","m");
-                var matches=NormalizedSpecies.Where(n=>OneEdit(n,token) || n.Replace("rn","m")==joined).Take(2).ToList();
+                // The pixel font's lowercase/compact "w" is often read as
+                // "vv" (for example, Marowak -> Marovvak). Treat that as a
+                // single OCR glyph variant before applying the unique-name
+                // check; otherwise a clearly visible active catcher is lost.
+                string joined=token.Replace("rn","m").Replace("vv","w");
+                var matches=NormalizedSpecies.Where(n=>OneEdit(n,token) || OneEdit(n,joined) || n.Replace("rn","m").Replace("vv","w")==joined).Take(2).ToList();
                 if(matches.Count==1 && matches[0]==desired)return true;
             }return false;
         }

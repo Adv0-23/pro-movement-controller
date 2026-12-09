@@ -22,6 +22,7 @@ namespace MovementPrototype {
         readonly NumericUpDown maximum=new NumericUpDown {Minimum=1,Maximum=100,Value=10,Width=65};
         readonly ComboBox ball=new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,Width=155};
         readonly CheckBox resume=new CheckBox {Text="Resume hunting after a confirmed catch",Checked=true,AutoSize=true};
+        readonly CheckBox catcherAlreadyActive=new CheckBox {Text="Catcher is already active — skip name reading and party selection",AutoSize=true};
         readonly DataGridView moves=new DataGridView {Width=570,Height=150,AllowUserToAddRows=false,AllowUserToDeleteRows=true,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,RowHeadersWidth=35,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false};
         public CatchConfig Settings {get;private set;}
         static FlowLayoutPanel Row(params object[] controls) {
@@ -36,6 +37,8 @@ namespace MovementPrototype {
             flow.Controls.Add(new Label {Text="Configure your catcher and ordered battle steps",AutoSize=true,Font=new Font(Font,FontStyle.Bold)});
             flow.Controls.Add(new Label {Text="Protected targets: "+(targets.Length==0 ? "enter target names in the profile first" : targets),AutoSize=true,MaximumSize=new Size(570,0)});
             flow.Controls.Add(Row("Catcher's displayed name",catcher,"Party slot",party));
+            flow.Controls.Add(catcherAlreadyActive);
+            flow.Controls.Add(new Label {Text="Enable this only when the configured catcher is already the active battle Pokémon. The controller will use the configured move when its name, slot and PP are visible, without opening the party screen.",AutoSize=true,MaximumSize=new Size(570,0)});
             flow.Controls.Add(Row("Ball",ball,"Maximum balls per target",maximum));
             flow.Controls.Add(new Label {Text="In PRO, leave the backpack on its Balls tab with your ball visible.\nUnknown menus or unreadable PP/stock stop catching for manual attention.",AutoSize=true,MaximumSize=new Size(570,0)});
             flow.Controls.Add(Row("Leading Pokémon after catch (optional)",lead));
@@ -46,14 +49,14 @@ namespace MovementPrototype {
             flow.Controls.Add(Row(add,remove,up,down));flow.Controls.Add(resume);
             flow.Controls.Add(new Label {Text="For Ghost types, configure any preparation needed before False Swipe.\nOnly enter battle steps you want the controller to perform automatically.",AutoSize=true,MaximumSize=new Size(570,0)});
             Button save=new Button {Text="Save settings",AutoSize=true},cancel=new Button {Text="Cancel",AutoSize=true,DialogResult=DialogResult.Cancel};footer.Controls.Add(save);footer.Controls.Add(cancel);CancelButton=cancel;
-            ball.Items.AddRange(CatchConfig.Balls);catcher.Text=initial.Catcher;party.Value=Math.Max(1,Math.Min(6,initial.PartySlot));maximum.Value=Math.Max(1,Math.Min(100,initial.MaximumBalls));ball.SelectedItem=initial.Ball;if(ball.SelectedIndex<0)ball.SelectedIndex=2;lead.Text=initial.ExpectedLead;resume.Checked=initial.Resume;
+            ball.Items.AddRange(CatchConfig.Balls);catcher.Text=initial.Catcher;party.Value=Math.Max(1,Math.Min(6,initial.PartySlot));maximum.Value=Math.Max(1,Math.Min(100,initial.MaximumBalls));ball.SelectedItem=initial.Ball;if(ball.SelectedIndex<0)ball.SelectedIndex=2;lead.Text=initial.ExpectedLead;resume.Checked=initial.Resume;catcherAlreadyActive.Checked=initial.AssumeCatcherActive;
             if(initial.Moves!=null)foreach(var move in initial.Moves)moves.Rows.Add(move.Name,move.Slot,move.Uses);
             add.Click+=delegate {if(moves.Rows.Count<8)moves.Rows.Add("False Swipe",1,1);};
             remove.Click+=delegate {if(moves.CurrentRow!=null)moves.Rows.Remove(moves.CurrentRow);};
             up.Click+=delegate {Shift(-1);};down.Click+=delegate {Shift(1);};
             save.Click+=delegate {
                 try {
-                    moves.EndEdit();var result=new CatchConfig {Catcher=catcher.Text.Trim(),PartySlot=(int)party.Value,Ball=(string)ball.SelectedItem,MaximumBalls=(int)maximum.Value,ExpectedLead=lead.Text.Trim(),Resume=resume.Checked};result.Moves.Clear();
+                    moves.EndEdit();var result=new CatchConfig {Catcher=catcher.Text.Trim(),PartySlot=(int)party.Value,Ball=(string)ball.SelectedItem,MaximumBalls=(int)maximum.Value,ExpectedLead=lead.Text.Trim(),Resume=resume.Checked,AssumeCatcherActive=catcherAlreadyActive.Checked};result.Moves.Clear();
                     foreach(DataGridViewRow row in moves.Rows)result.Moves.Add(new CatchMove {Name=Convert.ToString(row.Cells[0].Value),Slot=Convert.ToInt32(row.Cells[1].Value),Uses=Convert.ToInt32(row.Cells[2].Value)});
                     result.ProtectedTargets=targets;result.Validate();Settings=result;DialogResult=DialogResult.OK;Close();
                 }catch(Exception ex) {MessageBox.Show(this,ex.Message,"Check catching settings",MessageBoxButtons.OK,MessageBoxIcon.Information);}
