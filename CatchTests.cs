@@ -54,6 +54,20 @@ namespace MovementPrototype {
                 Check(control!=null && control.Bounds.Contains(retry.Value) && control.Remaining==7,"the verified number is included in the click seal");
             }
             result.Add("PASS: malformed Soak counters 702 and 1002 get a slot-specific retry whose pixels are sealed before input");
+            var dottedMoves=Text("False Swipe","28/40","Hex","10/110","Bonemerang","10110","Flame Wheel","25125","Choose Attack");
+            var dottedFrame=Parse(dottedMoves);
+            var dottedRetry=CatchVision.MoveCounterArea(dottedMoves,"Hex",2,new Size(1000,800));
+            using(var image=new Bitmap(1000,800)) {
+                var weedleConfig=new CatchConfig {Catcher="Marowak",PartySlot=2,Ball="Poke Ball",MaximumBalls=10,ProtectedTargets="weedle",AssumeCatcherActive=true};
+                var swipeFrame=CatchVision.Parse(Text("Advay VS. Wild Weedle"),dottedMoves,Text(""),Text(""),Text(""),new ChromeReading {Kind=ChromeKind.Battle},image,weedleConfig,"weedle","False Swipe",1,1,0);
+                Check(swipeFrame.View==CatchView.Moves && swipeFrame.Control(CatchActionKind.ChooseMove)!=null &&
+                    swipeFrame.Control(CatchActionKind.ChooseMove).Slot==1 && swipeFrame.Control(CatchActionKind.ChooseMove).Remaining==28,
+                    "a garbled counter on another slot (10/110) must not discard a valid aligned False Swipe PP reading");
+                var hexFrame=CatchVision.Parse(Text("Advay VS. Wild Weedle"),dottedMoves,Text(""),Text(""),Text(""),new ChromeReading {Kind=ChromeKind.Battle},image,weedleConfig,"weedle","Hex",2,2,0);
+                Check(hexFrame.Control(CatchActionKind.ChooseMove)!=null && hexFrame.Control(CatchActionKind.ChooseMove).Remaining==-1 && dottedRetry.HasValue,
+                    "a garbled counter (10/110) keeps Remaining=-1 (never fake PP) while still allowing slot-verified input");
+            }
+            result.Add("PASS: garbled PP on an unrelated slot (10/110) preserves the 4-slot grid and leaves unreadable PP as -1");
             var compactSize=new Size(640,480);
             var compactChrome=new ChromeReading {Kind=ChromeKind.Battle,BattleBox=new Rectangle(0,19,638,370)};
             var compactTitle=new CatchTextRegion();
@@ -141,6 +155,52 @@ namespace MovementPrototype {
                     CatchVision.Describe(frame)+"; "+frame.ReadDetail);
             }
             result.Add("PASS: active-catcher mode recovers a missing Pokémon caption only from the aligned three-button grid and ready pixels; party input remains unavailable");
+            using(var image=new Bitmap(640,480))using(var g=Graphics.FromImage(image)) {
+                g.Clear(Color.Black);g.FillRectangle(Brushes.Gray,580,319,32,26);g.FillRectangle(Brushes.Gray,504,319,32,26);
+                var row=new CatchTextRow {Text="ight Items Run"};
+                row.Words.Add(new ButtonWord("ight",504,240,34,20));row.Words.Add(new ButtonWord("Items",500,340,40,20));row.Words.Add(new ButtonWord("Run",580,340,32,20));
+                var menu=new CatchTextRegion {Text=row.Text,Rows=new List<CatchTextRow> {row}};
+                var chrome=new ChromeReading {Kind=ChromeKind.Battle,BattleBox=new Rectangle(0,19,640,371)};
+                var area=BattleRegions.Menu(chrome,image.Size);
+                var frame=new CatchFrame {Wild=true,View=CatchView.Unknown};
+                CatchVision.AddNavigation(frame,menu,image,area,true);
+                Check(frame.View==CatchView.Commands && frame.Ready && frame.Control(CatchActionKind.OpenFight)!=null && frame.Control(CatchActionKind.OpenBag)!=null,
+                    "compact Fight OCR missing its leading F (ight) still requires aligned buttons and ready pixels");
+                g.Clear(Color.Black);
+                frame=new CatchFrame {Wild=true,View=CatchView.Unknown};
+                CatchVision.AddNavigation(frame,menu,image,area,true);
+                Check(frame.View==CatchView.Unknown && frame.Control(CatchActionKind.OpenFight)==null,
+                    "compact ight alias must not authorize input without ready pixels");
+            }
+            result.Add("PASS: compact Fight OCR alias (ight) requires aligned grid and ready pixels");
+            using(var image=new Bitmap(640,480))using(var g=Graphics.FromImage(image)) {
+                g.Clear(Color.FromArgb(24,24,24));
+                g.FillRectangle(Brushes.Gray,486,298,42,36);g.FillRectangle(Brushes.Gray,556,298,42,36);
+                var row=new CatchTextRow {Text="ight Pokemon All Guild Local"};
+                row.Words.Add(new ButtonWord("ight",490,264,34,16));row.Words.Add(new ButtonWord("Pokemon",548,264,56,16));
+                var menu=new CatchTextRegion {Text=row.Text,Rows=new List<CatchTextRow> {row}};
+                var chrome=new ChromeReading {Kind=ChromeKind.Battle,BattleBox=new Rectangle(0,44,640,371)};
+                var area=BattleRegions.Menu(chrome,image.Size);
+                var frame=new CatchFrame {Wild=true,View=CatchView.Unknown};
+                CatchVision.AddNavigation(frame,menu,image,area,true);
+                Check(frame.View==CatchView.Commands && frame.Ready && frame.Control(CatchActionKind.OpenBag)!=null &&
+                    frame.Control(CatchActionKind.OpenBag).Point.X==507 && frame.Control(CatchActionKind.OpenBag).Point.Y>=300 &&
+                    frame.Control(CatchActionKind.OpenBag).Point.Y<=334,
+                    "compact Fight+Pokemon row recovers lower Items/Run buttons from real ready icons below a dark gap");
+                g.FillRectangle(Brushes.Red,486,298,42,36);g.FillRectangle(Brushes.Red,556,298,42,36);
+                frame=new CatchFrame {Wild=true,View=CatchView.Unknown};
+                CatchVision.AddNavigation(frame,menu,image,area,true);
+                Check(frame.View==CatchView.Busy && !frame.Ready && frame.Control(CatchActionKind.OpenBag)==null,
+                    "red busy lower icons must block OpenBag");
+                g.FillRectangle(Brushes.Gray,486,298,42,36);g.FillRectangle(Brushes.Gray,556,298,42,36);
+                menu.Text="Choose Attack\night Pokemon";
+                menu.Rows.Add(new CatchTextRow {Text="Choose Attack",Bounds=new RectangleF(485,200,100,16)});
+                frame=new CatchFrame {Wild=true,View=CatchView.Unknown};
+                CatchVision.AddNavigation(frame,menu,image,area,true);
+                Check(frame.View==CatchView.Unknown && frame.Control(CatchActionKind.OpenBag)==null,
+                    "open submenu must never trigger lower-row icon recovery");
+            }
+            result.Add("PASS: compact Fight+Pokemon row recovers Items/Run from verified ready lower icons while blocking busy and submenu frames");
             var mismatchScenario=new Scenario();var mismatch=mismatchScenario.Frame(CatchView.Commands);mismatch.ActivePokemon="Haunter";mismatchScenario.Observe(mismatch);
             mismatch=mismatchScenario.Frame(CatchView.Commands);mismatch.ActivePokemon="Haunter";mismatchScenario.Observe(mismatch);
             mismatch=mismatchScenario.Frame(CatchView.Party);mismatch.ActivePokemon="Haunter";mismatch.PartyRosterConfirmed=true;mismatch.ConfiguredPartySlotMatches=false;
@@ -195,6 +255,7 @@ namespace MovementPrototype {
             s.Step(CatchView.Commands,CatchActionKind.OpenBag);
             s.Step(CatchView.BallList,CatchActionKind.UseBall);
             s.Step(CatchView.Commands);
+            s=new Scenario();s.Step(CatchView.Commands,CatchActionKind.OpenFight);var unknownPp=s.Frame(CatchView.Moves);unknownPp.Control(CatchActionKind.ChooseMove).Remaining=-1;Check(s.Observe(unknownPp).Kind==CatchActionKind.ChooseMove && s.Flow.Phase==CatchPhase.WaitMove,"unreadable PP (-1) may still select a name- and slot-verified move");
             s=new Scenario();s.Step(CatchView.Commands,CatchActionKind.OpenFight);var noPp=s.Frame(CatchView.Moves);noPp.Control(CatchActionKind.ChooseMove).Remaining=0;Check(s.Observe(noPp)==null && !s.Flow.Active,"zero PP stops before move input");
             result.Add("PASS: escape from balls retries only within the configured cap; zero PP and empty stock stop before input");
             s=new Scenario();var f=s.Frame();var action=s.Observe(f);Check(s.Flow.Allows(action,f,s.Now,true),"fresh selected action");Check(!s.Flow.Allows(action,f,s.Now,false) && !s.Flow.Allows(action,f,s.Now+CatchFlow.MaximumFrameAge+1,true),"lease and age checks");

@@ -84,7 +84,7 @@ namespace MovementPrototype {
                     // At narrow client sizes PRO clips the battle panel to both
                     // window edges. The pane check below still applies.
                     bool edgeToEdge=left<=width*.035 && right>=width*.965;
-                    bool clippedCompactTitle=width<=800 && left<=width*.10 && right>=width*.975;
+                    bool clippedCompactTitle=width<=800 && left<=width*.14 && right>=width*.975;
                     if(panelWidth<width*.45 || panelWidth>width*.92 && !edgeToEdge)continue;
                     int edge=right-Math.Max(6,panelWidth/70),top=y,bottom=y;
                     while(top>0 && SameTitleShade(edge,top-1,shade))top--;
@@ -102,7 +102,7 @@ namespace MovementPrototype {
                     }
                     // Opening a submenu replaces the black log. Keep reading the
                     // battle caption; exact wild identity still authorizes actions.
-                    if(clippedCompactTitle) {left=0;panelWidth=right;}
+                    if(clippedCompactTitle) {left=0;panelWidth=width;}
                     int captionHeight=Math.Max(bottom-top+5,Math.Max(32,(int)(height*.055)));
                     var box=new Rectangle(left,top,panelWidth,Math.Min(height-top,captionHeight+(int)(panelWidth*.53)));
                     return new ChromeReading {Kind=ChromeKind.Battle,GoldX=center,BattleBox=box,Header=new Rectangle(left,Math.Max(0,top-2),panelWidth,Math.Min(height-top,Math.Max(captionHeight,(int)(height*.09))))};
@@ -343,6 +343,13 @@ namespace MovementPrototype {
                 if(!floating.BattleBox.HasValue || floating.BattleBox.Value.Width<630 ||
                     !BattleRegions.Own(floating,image.Size).Contains(new Point(345,302)))
                     throw new Exception("A full-width battle in a narrow client must preserve the panel-relative catcher region");
+                g.Clear(Color.FromArgb(38,65,52));DrawHud(g);
+                using(var fill=new SolidBrush(Color.FromArgb(58,53,60)))g.FillRectangle(fill,66,44,574,23);
+                g.FillRectangle(Brushes.Black,480,67,160,142);
+                g.DrawString("VS.",font,Brushes.Gold,240,46);
+                floating=detector.Detect(image);
+                if(!floating.BattleBox.HasValue || floating.BattleBox.Value.Left!=0 || floating.BattleBox.Value.Width!=640)
+                    throw new Exception("A compact battle clipped slightly past 10% on the left must still snap to full client width: "+floating.BattleBox);
                 g.Clear(Color.FromArgb(15,15,16));DrawHud(g);g.DrawString("VS.",font,Brushes.Gold,205,5);
                 using(var fill=new SolidBrush(Color.FromArgb(55,55,59)))g.FillRectangle(fill,85,60,440,22);
                 g.FillRectangle(Brushes.Black,415,82,110,145);g.DrawString("VS.",font,Brushes.Gold,235,61);g.Flush();

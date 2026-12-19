@@ -294,11 +294,16 @@ namespace MovementPrototype {
             int compact=CatchVision.MovePp(sharp.Result.Text);
             return compact==CatchVision.MovePp(contrast.Result.Text) ? compact : -1;
         }
+        public static string LastCompactPpRead {get;private set;}
         static async Task<int> ReadCompactMoveCounter(Bitmap image,Rectangle area) {
+            LastCompactPpRead="";
             int value=await ReadMoveCounter(image,area);
             if(value>=0)return value;
-            var tight=Rectangle.FromLTRB(Math.Max(area.Left,area.Right-45),area.Top+3,area.Right,area.Bottom-2);
-            var reads=await Task.WhenAll(ReadCatchRegion(image,tight,scale:5),
+            var plainArea=await ReadCatchRegion(image,area,scale:6);
+            int plainPp=CatchVision.ReadExplicitPp(plainArea.Text);
+            if(plainPp>=0)return plainPp;
+            var tight=Rectangle.FromLTRB(Math.Max(area.Left,area.Right-52),area.Top+2,area.Right,area.Bottom-2);
+            var reads=await Task.WhenAll(ReadCatchRegion(image,tight,scale:6),
                 ReadCatchRegion(image,tight,pixelScale:true,scale:10),
                 ReadCatchRegion(image,tight,contrast:true,scale:6));
             var counts=new Dictionary<int,int>();
@@ -310,6 +315,17 @@ namespace MovementPrototype {
                 counts[pp]=1;
             }
             foreach(var key in counts.Keys)if(counts.Count==1)return key;
+            // Require two independent reads to agree before accepting an inferred separator.
+            var inferred=new Dictionary<int,int>();
+            foreach(var read in reads) {
+                int pp=CatchVision.MovePp(read.Text);
+                if(pp<0)continue;
+                int count;inferred.TryGetValue(pp,out count);
+                if(count>0)return pp;
+                inferred[pp]=1;
+            }
+            LastCompactPpRead="area="+area+" plain=["+(plainArea.Text ?? "").Replace('\n',' ')+"] tight=["+
+                String.Join("/",Array.ConvertAll(reads,r=>(r.Text ?? "").Replace('\n',' ')))+"]";
             return -1;
         }
         public static async Task<CatchFrame> ReadCatch(Bitmap image,ChromeReading chrome,CatchConfig config,string species,string move,int slot,long id,double at,bool partyNeeded=true,bool selectingBall=false,Rectangle? verifiedCaption=null,Rectangle? verifiedOwn=null,bool waitingForBall=false,bool skipOwnName=false,bool expectingItemMenu=false) {
@@ -407,6 +423,19 @@ namespace MovementPrototype {
                     regions[1]=sharpMenu;
                 }
             }
+            if(frame.Wild && (frame.View==CatchView.Unknown ||
+                frame.View==CatchView.Moves && !String.IsNullOrEmpty(move) && frame.Control(CatchActionKind.ChooseMove)==null)) {
+                // Contrast thresholding and nearest-neighbor scaling can both drop compact letters;
+                // fall back to a plain bicubic read before leaving the screen unverified.
+                var plainMenu=await ReadCatchRegion(image,menuArea,contrast:false,pixelScale:false,scale:4);
+                var alternate=CatchVision.Parse(regions[0],plainMenu,regions[2],regions[3],regions[4],chrome,image,config,species,move,slot,id,at,regions[5]);
+                CatchVision.AddNavigation(alternate,plainMenu,image,menuArea,config.AssumeCatcherActive);
+                if(frame.View==CatchView.Unknown && alternate.View!=CatchView.Unknown ||
+                    alternate.View==CatchView.Moves && alternate.Control(CatchActionKind.ChooseMove)!=null) {
+                    frame=alternate;
+                    regions[1]=plainMenu;
+                }
+            }
             string itemRetry="";
             if(frame.Wild && !frame.Failure && frame.Control(CatchActionKind.UseBall)==null) {
                 var list=CatchVision.CompactItemList(regions[1],chrome,image.Size);
@@ -482,17 +511,15 @@ namespace MovementPrototype {
                     var rect=card.Value;
                     var nameArea=Rectangle.FromLTRB(rect.Left,rect.Top,rect.Left+rect.Width*3/4,rect.Top+rect.Height/2+1);
                     var ppArea=Rectangle.FromLTRB(rect.Left+rect.Width/2,rect.Top+rect.Height/3,rect.Right,rect.Bottom);
-                    var name=ReadCatchRegion(image,nameArea,pixelScale:true,scale:7);
+                    var name=await ReadCatchRegion(image,nameArea,pixelScale:true,scale:7);
                     int visiblePp=CatchVision.CompactMovePp(regions[1],ppArea);
-                    var pp=visiblePp>=0 ? Task.FromResult(visiblePp) : ReadCompactMoveCounter(image,ppArea);
-                    await Task.WhenAll(name,pp);
-                    int usablePp=pp.Result>=0 ? pp.Result : CatchVision.CompactMovePp(regions[1],ppArea,true);
-                    var control=CatchVision.CompactMoveControl(name.Result,move,slot,ppArea,usablePp);
-                    if(control==null && usablePp>=0) {
+                    int usablePp=visiblePp>=0 ? visiblePp : CatchVision.CompactMovePp(regions[1],ppArea,true);
+                    var control=CatchVision.CompactMoveControl(name,move,slot,ppArea,usablePp);
+                    if(control==null) {
                         var contrastName=await ReadCatchRegion(image,nameArea,contrast:true,scale:7);
                         control=CatchVision.CompactMoveControl(contrastName,move,slot,ppArea,usablePp);
                     }
-                    ppRetry+=" [Compact card "+slot+"] "+name.Result.Text.Replace('\n',' ')+" PP="+(usablePp>=0 && pp.Result<0 ? "available; count unreadable" : pp.Result.ToString());
+                    ppRetry+=" [Compact card "+slot+"] "+name.Text.Replace('\n',' ')+" PP="+(usablePp>=0 ? usablePp.ToString() : "unreadable (skipped)");
                     if(control!=null)frame.Controls[CatchActionKind.ChooseMove]=control;
                 }
             }

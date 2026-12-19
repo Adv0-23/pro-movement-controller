@@ -203,7 +203,7 @@ namespace MovementPrototype {
                 if(frame.View==CatchView.Moves) {
                     var move=frame.Control(CatchActionKind.ChooseMove);var wanted=config.Moves[step];
                     if(move==null || !SameName(move.Name,wanted.Name) || move.Slot!=wanted.Slot)return null;
-                    if(move.Remaining<=0) {Cancel("Stopped — move PP is unavailable or exhausted");return null;}
+                    if(move.Remaining==0) {Cancel("Stopped — move PP is exhausted");return null;}
                     pendingAt=progressAt=now;oldMessage=frame.MessageKey;sawBusy=actionMessageSeen=false;Phase=CatchPhase.WaitMove;pendingMenu=null;
                     return new CatchAction {Kind=CatchActionKind.ChooseMove,Point=move.Point,FrameId=frame.Id,Epoch=Epoch,Label=move.Name};
                 }

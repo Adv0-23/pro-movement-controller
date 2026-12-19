@@ -15,16 +15,81 @@ namespace MovementPrototype {
         public string Text="";public List<CatchTextRow> Rows=new List<CatchTextRow>();
     }
     public static class CatchVision {
+        static bool FindCompactLowerIcon(Bitmap image,int x,int startY,out int top,out int bottom) {
+            top=bottom=-1;
+            int minGapY=startY+4,maxGapY=Math.Min(image.Height-1,startY+Math.Max(18,(int)(image.Height*.09)));
+            int maxIconBottom=Math.Min(image.Height-1,startY+Math.Max(55,(int)(image.Height*.18)));
+            int radius=Math.Max(12,image.Width/36);
+            if(x-radius<0 || x+radius>=image.Width)return false;
+            int gapY=-1;
+            for(int y=minGapY;y<=maxGapY;y+=2) {
+                int bright=0;
+                for(int dx=-radius;dx<=radius;dx+=2) {
+                    var c=image.GetPixel(x+dx,y);int hi=Math.Max(c.R,Math.Max(c.G,c.B)),lo=Math.Min(c.R,Math.Min(c.G,c.B));
+                    bool iconColor=(hi>=80 && hi-lo<=45) || (c.R>110 && c.R>c.G*1.65 && c.R>c.B*1.45) || (c.B>120 && c.B>c.R*1.5 && c.B>c.G*1.15);
+                    if(iconColor)bright++;
+                }
+                if(bright<=2) {gapY=y;break;}
+            }
+            if(gapY<0)return false;
+            int run=0,bestTop=-1,bestBottom=-1;
+            for(int y=gapY;y<=maxIconBottom;y+=2) {
+                int bright=0;
+                for(int dx=-radius;dx<=radius;dx+=2) {
+                    var c=image.GetPixel(x+dx,y);int hi=Math.Max(c.R,Math.Max(c.G,c.B)),lo=Math.Min(c.R,Math.Min(c.G,c.B));
+                    bool iconColor=(hi>=80 && hi-lo<=45) || (c.R>110 && c.R>c.G*1.65 && c.R>c.B*1.45) || (c.B>120 && c.B>c.R*1.5 && c.B>c.G*1.15);
+                    if(iconColor)bright++;
+                }
+                if(bright>=3) {
+                    if(run==0)top=y;
+                    run++;bottom=y;
+                    if(bottom-top>bestBottom-bestTop) {bestTop=top;bestBottom=bottom;}
+                } else {
+                    run=0;
+                }
+            }
+            top=bestTop;bottom=bestBottom;
+            return top>=0 && bottom-top>=14;
+        }
         public static void AddNavigation(CatchFrame frame,CatchTextRegion menu,Bitmap image,Rectangle menuArea,bool allowMissingPokemon=false) {
             if(!frame.Wild || frame.Success || frame.Failure)return;
             var fight=Unique(menu,"Fight");var pokemon=Unique(menu,"Pokemon") ?? Unique(menu,"Pokémon") ?? Unique(menu,"P kemon") ?? Unique(menu,"okemon");var items=Unique(menu,"Items");
             var run=Unique(menu,"Run");
             if(image.Width<=800) {
+                fight=fight ?? Unique(menu,"ight");
                 items=items ?? Unique(menu,"Ite s") ?? Unique(menu,"tems") ?? Unique(menu,"Ite");
                 run=run ?? Unique(menu,"R bn");
             }
-            if(fight==null || items==null)return;
-            var f=Center(fight.Bounds);var i=Center(items.Bounds);
+            if(fight==null)return;
+            var f=Center(fight.Bounds);
+            if(items==null && image.Width<=800 && pokemon!=null && !RunButtonMatch.IsSubmenu(menu.Text) &&
+                Unique(menu,"Choose Attack")==null && Unique(menu,"Choose Move")==null &&
+                Unique(menu,"Choose Item")==null && Unique(menu,"Choose Pokemon")==null && Unique(menu,"Choose Pokémon")==null) {
+                var p=Center(pokemon.Bounds);
+                if(p.X-f.X>=image.Width*.08 && Math.Abs(p.Y-f.Y)<=Math.Max(12,image.Height*.03)) {
+                    int itTop,itBottom,runTop,runBottom;
+                    if(FindCompactLowerIcon(image,f.X,f.Y,out itTop,out itBottom) &&
+                       FindCompactLowerIcon(image,p.X,p.Y,out runTop,out runBottom) &&
+                       Math.Abs(itBottom-runBottom)<=Math.Max(12,image.Height*.03)) {
+                        var itemSample=new Point(f.X,itBottom-2);
+                        var runSample=new Point(p.X,runBottom-2);
+                        var lowerState=BattleControlReady.Read(image,runSample,itemSample);
+                        frame.Ready=lowerState==ControlReady.Ready;
+                        if(frame.View==CatchView.Unknown || frame.View==CatchView.Busy)
+                            frame.View=frame.Ready ? CatchView.Commands : lowerState==ControlReady.Busy ? CatchView.Busy : CatchView.Unknown;
+                        frame.ReadDetail=(frame.ReadDetail ?? "")+" [Compact lower icons] fight="+f+"; pokemon="+p+"; items="+itemSample+"; run="+runSample+"; state="+lowerState;
+                        if(frame.Ready) {
+                            Put(frame,CatchActionKind.OpenFight,Control(fight,"Fight"));
+                            Put(frame,CatchActionKind.OpenParty,Control(pokemon,"Pokemon"));
+                            var itemBounds=Rectangle.FromLTRB(Math.Max(0,f.X-24),Math.Max(0,itTop),Math.Min(image.Width,f.X+24),Math.Min(image.Height,itBottom));
+                            Put(frame,CatchActionKind.OpenBag,new CatchControl {Name="Items",Point=new Point(f.X,(itTop+itBottom)/2),Bounds=itemBounds});
+                        }
+                        return;
+                    }
+                }
+            }
+            if(items==null)return;
+            var i=Center(items.Bounds);
             Point r;
             if(run!=null)r=Center(run.Bounds);
             else {
@@ -117,9 +182,17 @@ namespace MovementPrototype {
             return rows.OrderBy(r=>Math.Abs(r.Bounds.Top-label.Bounds.Top)+Math.Abs(r.Bounds.Left-label.Bounds.Left))
                 .ThenBy(r=>r.Bounds.Top<label.Bounds.Top).FirstOrDefault();
         }
+        static bool IsMoveCounterAnchor(string text,bool hasTitle) {
+            if(MovePp(text)>=0)return true;
+            if(!hasTitle)return false;
+            string trimmed=(text ?? "").Trim();
+            // OCR can turn a separator like '/' into '.1' (e.g., 10/10 -> 10.110).
+            // Recognize it only as a slot-position anchor; MovePp still rejects it.
+            return Regex.IsMatch(trimmed,@"^\d{2,5}$") || Regex.IsMatch(trimmed,@"^\d{1,2}\s*[/\\'’.,:]\s*\d{1,3}$");
+        }
         static CatchTextRow MoveCounter(CatchTextRegion menu,CatchTextRow name,CatchTextRow title,int wantedSlot,Size size) {
             var anchors=menu.Rows.FindAll(r=>(title==null || r.Bounds.Bottom<=title.Bounds.Top+2)
-                && (MovePp(r.Text)>=0 || title!=null && Regex.IsMatch(r.Text.Trim(),@"^\d{2,5}$")))
+                && IsMoveCounterAnchor(r.Text,title!=null))
                 .OrderBy(r=>r.Bounds.Top).ThenBy(r=>r.Bounds.Left).ToList();
             if(anchors.Count!=4 || wantedSlot<1 || wantedSlot>anchors.Count)return null;
             var upper=anchors.Where(r=>r.Bounds.Top-anchors[0].Bounds.Top<=Math.Max(18,size.Height*.035))
@@ -231,7 +304,9 @@ namespace MovementPrototype {
             return positive.Count==1 ? positive[0] : -1;
         }
         public static CatchControl CompactMoveControl(CatchTextRegion nameCrop,string move,int slot,Rectangle ppArea,int pp) {
-            if(pp<0)return null;
+            // Allow unreadable PP (-1) when the exact move name matches the configured slot card;
+            // explicit zero PP (0) is still blocked in CatchFlow and "no pp left" stops via battle log.
+            if(pp<-1)return null;
             return Control(Unique(nameCrop,move),move,slot,pp,new CatchTextRow {Bounds=ppArea});
         }
         public static int ReadExplicitPp(string text) {
@@ -393,7 +468,7 @@ namespace MovementPrototype {
                 frame.View=CatchView.Moves;
                 if(wantedLabel!=null) {
                     var counter=MoveCounter(menu,wantedLabel,attackTitle,wantedSlot,image.Size);
-                    if(counter!=null && MovePp(counter.Text)>=0)
+                    if(counter!=null)
                         Put(frame,CatchActionKind.ChooseMove,Control(wantedLabel,wantedMove,wantedSlot,MovePp(counter.Text),counter));
                 }
                 return frame;
@@ -414,6 +489,7 @@ namespace MovementPrototype {
             if(image.Width<=800 && chrome.BattleBox.HasValue && chrome.BattleBox.Value.Width>=image.Width*.92) {
                 // The compact pixel font can drop or split these letters.
                 // All four labels still have to form a ready battle command grid.
+                fight=fight ?? Unique(menu,"ight");
                 items=items ?? Unique(menu,"Ite s") ?? Unique(menu,"tems") ?? Unique(menu,"Ite");
                 run=run ?? Unique(menu,"R bn");
             }
